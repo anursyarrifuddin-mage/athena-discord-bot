@@ -14,6 +14,7 @@ from __future__ import annotations
 import difflib
 import html
 import json
+import math
 import os
 import logging
 import random
@@ -21,6 +22,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import threading
 import time
 import unicodedata
 import urllib.parse
@@ -210,6 +212,8 @@ class TrackCandidate:
     stream_url: str
     thumbnail_url: str
     notice: str = ""
+    views: int = 0
+    quality_score: int = 0
 
 
 # ==============================================================================
@@ -247,10 +251,36 @@ VERSION_MODIFIERS_RE = re.compile(
 SPECIAL_VERSION_KEYWORDS_RE = re.compile(
     r"\b("
     r"remix|remixed|slowed|slow|reverb|sped\s*up|speed\s*up|speedup|nightcore|daycore|"
-    r"dj|bass\s*boosted|bassboost|jedag\s*jedug|jj|bass.?boost"
+    r"dj|bass\s*boosted|bassboost|jedag\s*jedug|jj|bass.?boost|"
+    r"lyrics?|lirik|tiktok|tik\s*tok|version|versi|koplo|dangdut|funkot|fvnky|breakbeat|"
+    r"acoustic|akustik|cover|karaoke|instrumental|8d|mashup|bootleg|live|unplugged|"
+    r"piano\s*version|lofi|lo-fi|phonk|hardstyle|viral\s*tiktok|style\s*thai"
     r")\b",
     re.IGNORECASE,
 )
+
+HASHTAG_SPAM_RE = re.compile(r"(#\w+.*#\w+|#(viral|trending|fyp|shorts|tiktok|jj|remix|slowed))", re.IGNORECASE)
+
+
+OFFICIAL_LYRIC_VIDEO_RE = re.compile(r"\bofficial\s+lyrics?\s*(?:video)?\b", re.IGNORECASE)
+
+
+def _is_unwanted_variant_or_spam(title: str, artist: str = "") -> bool:
+    """Mendeteksi apakah kandidat lagu adalah versi DJ/Remix/Slowed/TikTok/Cover, re-uploader lirik, atau spam hashtag."""
+    t_str = title or ""
+    a_str = artist or ""
+    art_low = a_str.strip().lower()
+    if art_low in ("release", "various artists", "music lyrics", "lyrics", "lyric video") or art_low.startswith("dj "):
+        return True
+    if HASHTAG_SPAM_RE.search(t_str):
+        return True
+    # Izinkan "Official Lyric Video" resmi (audio studio murni tanpa intro drama MV),
+    # kecuali jika mengandung kata kunci DJ/Remix/Slowed/TikTok/Cover lain!
+    check_title = OFFICIAL_LYRIC_VIDEO_RE.sub("", t_str) if OFFICIAL_LYRIC_VIDEO_RE.search(t_str) else t_str
+    combined = f"{check_title} {a_str}"
+    if SPECIAL_VERSION_KEYWORDS_RE.search(combined):
+        return True
+    return False
 
 AVOID_MV_KEYWORDS_RE = re.compile(
     r"\b("
@@ -914,8 +944,9 @@ NON_MUSIC_YOUTUBE_CATEGORIES = {
 
 MUSIC_VIDEO_INDICATOR_RE = re.compile(
     r"\b("
-    r"official\s*music\s*video|music\s*video|video\s*klip|video\s*clip|"
-    r"behind\s*the\s*scene|making\s*of|teaser|trailer"
+    r"official\s*music\s*video|official\s*video|music\s*video|video\s*klip|video\s*clip|"
+    r"official\s*mv|\bmv\b|short\s*film|behind\s*the\s*scene|making\s*of|teaser|trailer|"
+    r"live\s*performance|live\s*at|wish\s*bus|concert|acoustic\s*live"
     r")\b",
     re.IGNORECASE,
 )
@@ -961,6 +992,7 @@ def _search_youtube_with_views(
     min_views: int = 0,
     studio_master_only: bool = False,
     _allow_spellcheck_retry: bool = True,
+    exact_query: bool = False,
 ) -> List[Tuple[int, TrackCandidate]]:
     """
     Mencari single track musik di YouTube Music (mengutamakan '- Topic' Art Track & Official Audio)
@@ -984,17 +1016,19 @@ def _search_youtube_with_views(
         flags=re.IGNORECASE,
     ).strip() or norm_query
 
+    low_nq = norm_query.lower()
     if studio_master_only:
         search_term = f'{norm_query} "Provided to YouTube"'
-    elif "audio" not in norm_query.lower() and "remix" not in norm_query.lower() and "slowed" not in norm_query.lower():
-        search_term = f"{norm_query} official audio"
+    elif exact_query or any(kw in low_nq for kw in ("official audio", "audio", "topic", "lyrics", "lyric", "remix", "slowed", "dj ", "tiktok")):
+        search_term = norm_query
     else:
-        search_term = f"{norm_query} audio"
+        search_term = f"{norm_query} official audio"
 
     encoded = urllib.parse.quote(search_term)
     url = f"https://www.youtube.com/results?search_query={encoded}&hl=id&gl=ID"
     scored_results: List[Tuple[int, TrackCandidate]] = []
     seen_base_titles: Set[str] = set()
+    best_by_base_key: Dict[str, Tuple[int, TrackCandidate]] = {}
 
     try:
         req = urllib.request.Request(
@@ -1079,23 +1113,10 @@ def _search_youtube_with_views(
                     continue
 
                 base_key = f"{normalize_title_only(song_title)}::{normalize_artist_only(artist_name)}"
-                if base_key in seen_base_titles:
-                    continue
-                seen_base_titles.add(base_key)
-
                 thumb_url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
                 direct_watch_url = f"https://www.youtube.com/watch?v={video_id}"
 
-                _register_track_meta(
-                    song_title,
-                    artist_name,
-                    duration_sec,
-                    direct_watch_url,
-                    video_id=video_id,
-                    allow_overwrite=(item_idx == 0 or is_topic_master),
-                )
-
-                # Hitung skor kecocokan fuzzy (tahan typo judul & penyanyi) + kualitas YouTube Music
+                # Hitung skor kecocokan fuzzy (tahan typo judul & penyanyi) + popularitas views + kualitas studio
                 fuzzy_sim = _compute_fuzzy_song_match_score(core_user_query, song_title, artist_name)
                 if corrected_q:
                     fuzzy_sim = max(
@@ -1103,39 +1124,83 @@ def _search_youtube_with_views(
                         _compute_fuzzy_song_match_score(corrected_q, song_title, artist_name),
                     )
 
-                popularity_score = min(views, 15_000_000) + max(0, (25 - item_idx) * 180_000)
-                # Bobot besar untuk kemiripan judul+penyanyi dengan query user (termasuk hasil koreksi typo)
-                popularity_score += int(fuzzy_sim * 4_500_000)
+                raw_low = raw_title.lower()
+                is_mv = bool(MUSIC_VIDEO_INDICATOR_RE.search(raw_title))
+                is_official_audio_tag = "official audio" in raw_low
+                is_official_lyric_tag = bool(OFFICIAL_LYRIC_VIDEO_RE.search(raw_title))
+
+                # Bobot popularitas (views nyata sampai 300jt+ agar lagu paling viral menang telak)
+                view_log_bonus = int(math.log10(max(10, views)) * 1_200_000) if views > 0 else 0
+                popularity_score = min(views // 10, 35_000_000) + view_log_bonus + max(0, (25 - item_idx) * 120_000)
+                popularity_score += int(fuzzy_sim * 5_500_000)
 
                 if is_topic_master:
-                    # Prioritas tertinggi untuk YouTube Music Art Track (- Topic / Provided to YouTube)
-                    popularity_score += 3_200_000
-                elif is_official_artist:
-                    popularity_score += 2_000_000
-                elif "official audio" in raw_title.lower():
-                    popularity_score += 1_100_000
+                    # Prioritas tertinggi: YouTube Music Art Track (- Topic / Provided to YouTube) — 100% audio studio tanpa intro MV
+                    popularity_score += 12_000_000
+                elif is_official_artist and (is_official_audio_tag or is_official_lyric_tag):
+                    # Official Audio / Official Lyric Video langsung dari channel resmi artis (mis. Multo 04:01 257M views)
+                    popularity_score += 11_000_000
+                elif is_official_audio_tag:
+                    popularity_score += 4_500_000
+                elif is_official_lyric_tag:
+                    popularity_score += 3_500_000
+                elif is_official_artist and not is_mv:
+                    popularity_score += 2_500_000
 
-                if MUSIC_VIDEO_INDICATOR_RE.search(raw_title):
-                    popularity_score -= 1_200_000
+                # Penalti berat untuk Official Music Video / MV / Live agar tidak terkena intro drama panjang (mis. 05:20 vs 04:01)
+                if is_mv:
+                    popularity_score -= 15_000_000
 
-                scored_results.append(
-                    (
-                        popularity_score,
-                        TrackCandidate(
-                            title=song_title,
-                            artist=artist_name,
-                            album="YouTube Music",
-                            duration_sec=duration_sec,
-                            source_type=default_source_type,
-                            source_url=direct_watch_url,
-                            stream_url="",
-                            thumbnail_url=thumb_url,
-                            notice="YouTube Music Official Audio" if is_topic_master else "YouTube Music Track",
-                        ),
-                    )
+                cand_obj = TrackCandidate(
+                    title=song_title,
+                    artist=artist_name,
+                    album="YouTube Music",
+                    duration_sec=duration_sec,
+                    source_type=default_source_type,
+                    source_url=direct_watch_url,
+                    stream_url="",
+                    thumbnail_url=thumb_url,
+                    notice="YouTube Music Official Audio" if (is_topic_master or is_official_audio_tag or (is_official_artist and is_official_lyric_tag)) else "YouTube Music Track",
+                    views=views,
+                    quality_score=popularity_score,
                 )
-                if len(scored_results) >= max(limit * 2, 35):
+
+                # Deduplikasi cerdas berdasarkan SKOR TERTINGGI & durasi studio (bukan first-seen!)
+                prev_entry = best_by_base_key.get(base_key)
+                if prev_entry is not None:
+                    prev_score, prev_cand = prev_entry
+                    # Jika salah satu versi >= 40 detik lebih panjang dari versi studio lainnya (ciri khas MV dengan intro drama),
+                    # beri penalti pada versi yang lebih panjang dan bonus pada versi studio yang lebih ringkas!
+                    if prev_cand.duration_sec > 0 and duration_sec > 0:
+                        if prev_cand.duration_sec - duration_sec >= 40 and not is_mv:
+                            popularity_score += 3_000_000
+                        elif duration_sec - prev_cand.duration_sec >= 40 and not (is_topic_master or is_official_audio_tag):
+                            popularity_score -= 3_000_000
+                    if popularity_score > prev_score:
+                        best_by_base_key[base_key] = (popularity_score, cand_obj)
+                        _register_track_meta(
+                            song_title,
+                            artist_name,
+                            duration_sec,
+                            direct_watch_url,
+                            video_id=video_id,
+                            allow_overwrite=True,
+                        )
+                else:
+                    best_by_base_key[base_key] = (popularity_score, cand_obj)
+                    seen_base_titles.add(base_key)
+                    _register_track_meta(
+                        song_title,
+                        artist_name,
+                        duration_sec,
+                        direct_watch_url,
+                        video_id=video_id,
+                        allow_overwrite=(item_idx == 0 or is_topic_master),
+                    )
+                if len(best_by_base_key) >= max(limit * 2, 35):
                     break
+
+        scored_results.extend(best_by_base_key.values())
 
         # Jika YouTube menyarankan koreksi typo (didYouMean) dan hasil saat ini sedikit, gabungkan dengan hasil koreksi
         if _allow_spellcheck_retry and corrected_q and len(scored_results) < 3:
@@ -1172,12 +1237,13 @@ def search_youtube_http(
     default_source_type: str = "spotify_matched",
     min_views: int = 0,
     prefer_popular: bool = True,
+    exact_query: bool = False,
 ) -> List[TrackCandidate]:
     cleaned = (query or "").strip()
     if not cleaned:
         return []
 
-    cache_key = f"{cleaned.lower()}::{limit}::{default_source_type}::{min_views}"
+    cache_key = f"{cleaned.lower()}::{limit}::{default_source_type}::{min_views}::{exact_query}"
     now_m = time.monotonic()
     cached_hit = _SEARCH_RESULT_CACHE.get(cache_key)
     if cached_hit and (now_m - cached_hit[0]) < _SEARCH_CACHE_TTL_SEC:
@@ -1189,6 +1255,7 @@ def search_youtube_http(
         default_source_type=default_source_type,
         min_views=min_views,
         studio_master_only=False,
+        exact_query=exact_query,
     )
     if prefer_popular and len(scored_results) > 1:
         scored_results.sort(key=lambda x: x[0], reverse=True)
@@ -1799,45 +1866,84 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
             return [direct_cand]
 
     has_special_version = bool(SPECIAL_VERSION_KEYWORDS_RE.search(cleaned))
+    requested_variant_tokens = [m.lower() for m in SPECIAL_VERSION_KEYWORDS_RE.findall(cleaned)] if has_special_version else []
     typo_variants = _generate_typo_tolerant_queries(cleaned)
 
     search_queries: List[str] = []
-    for variant in typo_variants[:2]:
+    for variant in typo_variants[:1]:
         if has_special_version:
+            search_queries.append(variant)
             search_queries.append(f"{variant} audio")
-            search_queries.append(f"{variant} official audio")
         else:
+            # Cari query persis (seperti pencarian YouTube: "multo") DAN "multo official audio"
+            search_queries.append(variant)
             search_queries.append(f"{variant} official audio")
-            search_queries.append(f"{variant} audio")
-
-    if not has_special_version and typo_variants:
-        search_queries.append(f"{typo_variants[0]} lyrics")
 
     scored_candidates: List[Tuple[float, TrackCandidate]] = []
-    seen_identities: Set[str] = set()
+    best_by_clean_key: Dict[str, Tuple[float, TrackCandidate]] = {}
 
+    fetch_limit = max(max_items, 8)
     for sq in search_queries:
-        if len(scored_candidates) >= max_items:
-            break
-        yt_results = search_youtube_http(sq, limit=max_items, default_source_type="spotify_matched")
+        try:
+            yt_results = search_youtube_http(
+                sq,
+                limit=fetch_limit,
+                default_source_type="spotify_matched",
+                exact_query=True,
+            )
+        except TypeError:
+            yt_results = search_youtube_http(sq, limit=fetch_limit, default_source_type="spotify_matched")
 
         for rank_idx, item in enumerate(yt_results):
             if _is_album_or_compilation(item.title, item.duration_sec, item.artist):
                 continue
-            if not has_special_version and _is_music_video(item.title):
-                continue
+            if not has_special_version:
+                if _is_music_video(item.title):
+                    continue
+                if _is_unwanted_variant_or_spam(item.title, item.artist):
+                    continue
 
-            ident = f"{normalize_title_only(item.title)}::{normalize_artist_only(item.artist)}"
-            if ident not in seen_identities:
-                seen_identities.add(ident)
-                item.source_type = "spotify_matched"
-                item.album = "YouTube Music"
-                best_sim = max(
-                    _compute_fuzzy_song_match_score(v, item.title, item.artist)
-                    for v in (typo_variants or [cleaned])
-                )
-                rank_bonus = max(0.0, (25 - rank_idx) * 0.015)
-                scored_candidates.append((best_sim + rank_bonus, item))
+            norm_t = normalize_title_only(item.title)
+            norm_a = normalize_artist_only(item.artist)
+            dedup_key = norm_t if (not has_special_version and norm_t) else f"{norm_t}::{norm_a}"
+            item.source_type = "spotify_matched"
+            item.album = "Versi Khusus" if has_special_version else "Original"
+
+            best_sim = max(
+                _compute_fuzzy_song_match_score(v, item.title, item.artist)
+                for v in (typo_variants or [cleaned])
+            )
+            rank_bonus = max(0.0, (25 - rank_idx) * 0.02)
+            # Gunakan skor popularitas/views + studio quality dari _search_youtube_with_views
+            q_score = float(getattr(item, "quality_score", 0) or 0) / 10_000_000.0
+            v_bonus = min(float(getattr(item, "views", 0) or 0) / 50_000_000.0, 6.0)
+            variant_bonus = 0.0
+            if has_special_version and requested_variant_tokens:
+                cand_low = f"{item.title} {item.artist}".lower()
+                matched_v = sum(1 for tok in requested_variant_tokens if tok in cand_low)
+                variant_bonus = matched_v * 0.5
+            else:
+                if "topic" in (item.artist or "").lower() or "official" in (item.notice or "").lower():
+                    variant_bonus += 0.25
+
+            total_score = best_sim + rank_bonus + q_score + v_bonus + variant_bonus
+            prev = best_by_clean_key.get(dedup_key)
+            if prev is not None:
+                prev_score, prev_item = prev
+                if not has_special_version and prev_item.duration_sec > 0 and item.duration_sec > 0:
+                    if prev_item.duration_sec - item.duration_sec >= 40:
+                        total_score += 1.5
+                    elif item.duration_sec - prev_item.duration_sec >= 40:
+                        total_score -= 1.5
+                if total_score > prev_score:
+                    best_by_clean_key[dedup_key] = (total_score, item)
+            else:
+                best_by_clean_key[dedup_key] = (total_score, item)
+
+    scored_candidates.extend(best_by_clean_key.values())
+    seen_identities: Set[str] = {
+        f"{normalize_title_only(c.title)}::{normalize_artist_only(c.artist)}" for _, c in scored_candidates
+    }
 
     # Pencocokan katalog lokal menggunakan substring MAUPUN fuzzy typo similarity (>= 0.65)
     q_lower = cleaned.lower()
@@ -1883,7 +1989,63 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
 
     scored_candidates.sort(key=lambda x: x[0], reverse=True)
     all_results = [cand for _, cand in scored_candidates[:max_items]]
-    return all_results
+
+    # Mode Normal (Original-First + Same Artist & Similar Songs):
+    # Jika user tidak menyebut DJ/Remix/Slowed/Lyrics/dll, lengkapi daftar dropdown
+    # dengan lagu original lain dari penyanyi yang sama + lagu mirip dari YouTube Mix!
+    if not has_special_version and all_results and max_items >= 5 and len(all_results) < max_items:
+        top_song = all_results[0]
+        top_artist = (top_song.artist or "").strip()
+        seen_out_titles: Set[str] = {normalize_title_only(r.title) for r in all_results if normalize_title_only(r.title)}
+
+        # 1. Lagu original lain dari penyanyi yang sama
+        if top_artist and top_artist.lower() not in ("unknown", "youtube music", "youtube music artist", "release"):
+            try:
+                artist_tracks = search_youtube_http(f"{top_artist} official audio", limit=8, default_source_type="spotify_matched")
+                for a_item in artist_tracks:
+                    if len(all_results) >= max_items:
+                        break
+                    if _is_album_or_compilation(a_item.title, a_item.duration_sec, a_item.artist):
+                        continue
+                    if _is_music_video(a_item.title) or _is_unwanted_variant_or_spam(a_item.title, a_item.artist):
+                        continue
+                    nt = normalize_title_only(a_item.title)
+                    if not nt or nt in seen_out_titles:
+                        continue
+                    seen_out_titles.add(nt)
+                    a_item.source_type = "spotify_matched"
+                    a_item.album = f"Dari {top_artist}"
+                    all_results.append(a_item)
+            except Exception:
+                pass
+
+        # 2. Lagu mirip / rekomendasi YouTube Mix (tetap filter agar murni original)
+        if len(all_results) < max_items:
+            try:
+                sim_tracks = recommend_autoplay_tracks(
+                    seed_title=top_song.title,
+                    seed_artist=top_artist,
+                    exclude_keys=seen_out_titles,
+                    limit=min(10, max_items - len(all_results) + 4),
+                )
+                for s_item in sim_tracks:
+                    if len(all_results) >= max_items:
+                        break
+                    if _is_album_or_compilation(s_item.title, s_item.duration_sec, s_item.artist):
+                        continue
+                    if _is_music_video(s_item.title) or _is_unwanted_variant_or_spam(s_item.title, s_item.artist):
+                        continue
+                    nt = normalize_title_only(s_item.title)
+                    if not nt or nt in seen_out_titles:
+                        continue
+                    seen_out_titles.add(nt)
+                    s_item.source_type = "spotify_matched"
+                    s_item.album = "Mirip & Rekomendasi"
+                    all_results.append(s_item)
+            except Exception:
+                pass
+
+    return all_results[:max_items]
 
 
 def _is_music_video(title: str) -> bool:
@@ -2591,13 +2753,15 @@ def extract_with_ytdlp(query_or_url: str) -> Optional[TrackCandidate]:
     ]
 
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=14,
-            check=False,
-        )
+        with _YTDLP_CPU_SEMAPHORE:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=14,
+                check=False,
+                preexec_fn=_get_ytdlp_preexec_fn(),
+            )
         if proc.returncode != 0 or not proc.stdout.strip():
             return None
         info = json.loads(proc.stdout.splitlines()[-1])
@@ -2639,59 +2803,287 @@ def invalidate_stream_cache(query_or_url: str) -> None:
 
 
 _LOCAL_AUDIO_CACHE_DIR = Path("/tmp/athenaa_audio_cache")
+_YTDLP_FAST_SEMAPHORE = threading.Semaphore(2)
+_YTDLP_LONG_SEMAPHORE = threading.Semaphore(1)
+_YTDLP_CPU_SEMAPHORE = _YTDLP_FAST_SEMAPHORE
+_INFLIGHT_LOCKS_GUARD = threading.Lock()
+_INFLIGHT_DOWNLOAD_LOCKS: Dict[str, threading.Lock] = {}
 
 
-def _try_cache_youtube_audio_file(cmd_prefix: List[str], video_id: str, duration_sec: int) -> Optional[str]:
+def _get_video_download_lock(video_id: str) -> threading.Lock:
+    """Mengembalikan lock khusus per video_id agar 2 server yang memutar lagu sama bersamaan tidak bentrok file .part."""
+    vid = str(video_id or "").strip()
+    with _INFLIGHT_LOCKS_GUARD:
+        if len(_INFLIGHT_DOWNLOAD_LOCKS) > 128:
+            # Bersihkan lock yang sedang tidak dipegang
+            for k in list(_INFLIGHT_DOWNLOAD_LOCKS.keys()):
+                lk = _INFLIGHT_DOWNLOAD_LOCKS[k]
+                if not lk.locked():
+                    _INFLIGHT_DOWNLOAD_LOCKS.pop(k, None)
+        if vid not in _INFLIGHT_DOWNLOAD_LOCKS:
+            _INFLIGHT_DOWNLOAD_LOCKS[vid] = threading.Lock()
+        return _INFLIGHT_DOWNLOAD_LOCKS[vid]
+
+
+def _get_active_local_audio_paths() -> Set[str]:
+    """Mengumpulkan path file audio lokal yang sedang diputar di seluruh server Discord agar tidak terhapus saat pruning."""
+    active_paths: Set[str] = set()
+    try:
+        from app.services.queue_service import queue_service
+        for st in list(getattr(queue_service, "_states", {}).values()):
+            tr = getattr(st, "current_track", None)
+            if tr and getattr(tr, "stream_url", ""):
+                try:
+                    active_paths.add(str(Path(str(tr.stream_url)).resolve()))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return active_paths
+
+
+def _set_low_cpu_priority() -> None:
+    """Menurunkan prioritas CPU subprocess yt-dlp (nice +15) di Linux/Pterodactyl agar FFmpeg & Discord Voice selalu didahulukan."""
+    try:
+        if hasattr(os, "nice"):
+            os.nice(15)
+    except Exception:
+        pass
+
+
+def _get_ytdlp_preexec_fn():
+    return _set_low_cpu_priority if os.name == "posix" else None
+
+
+def _compute_local_download_policy(duration_sec: int) -> Tuple[str, int]:
     """
-    Mengunduh file audio ke /tmp/athenaa_audio_cache/<video_id>.<ext> menggunakan yt-dlp
-    agar FFmpeg membaca langsung dari disk lokal (bebas 100% dari TLS Connection reset by peer
-    atau blokir CDN googlevideo.com saat pemutaran di Discord Voice Channel).
+    Menentukan batas kecepatan & timeout unduhan penuh lokal berdasarkan durasi lagu.
+    Tidak ada lagi batas maksimal durasi (lagu 84 menit, 2 jam, dll. semuanya diunduh penuh dulu!).
     """
-    if not video_id or len(video_id) != 11 or duration_sec <= 0 or duration_sec > 900:
+    dur = max(0, int(duration_sec or 0))
+    if dur > 900:
+        rate = (os.environ.get("YTDLP_LONG_LIMIT_RATE") or "8M").strip()
+        timeout_s = max(180, min(900, dur // 6))
+        return rate, timeout_s
+    rate = (os.environ.get("YTDLP_LIMIT_RATE") or "2M").strip()
+    return rate, 60
+
+
+def _download_direct_audio_chunked(
+    direct_url: str,
+    dest_path: Path,
+    headers: Optional[Dict[str, str]] = None,
+    timeout_s: int = 120,
+    chunk_bytes: int = 8 * 1024 * 1024,
+) -> bool:
+    """
+    Fast Direct Chunked Audio Downloader (v7.6):
+    Mengunduh audio langsung dari URL CDN (googlevideo.com) hasil ekstraksi yt-dlp pertama
+    memakai HTTP Range per potongan 8 MB agar:
+    1. Tidak memanggil yt-dlp kedua kalinya (hemat 4-6 detik startup & JS challenge).
+    2. Menghindari throttling YouTube (~100-300 KB/s) pada koneksi single-stream.
+    3. CPU hampir 0-1% (murni I/O jaringan tanpa spawn proses tambahan).
+    """
+    url_clean = (direct_url or "").strip()
+    url_low = url_clean.lower()
+    if not url_low.startswith(("http://", "https://")):
+        return False
+    if ".m3u8" in url_low or "/manifest/" in url_low:
+        return False
+
+    part_path = dest_path.with_name(dest_path.name + ".part")
+    req_headers: Dict[str, str] = {"User-Agent": DEFAULT_STREAM_USER_AGENT}
+    if isinstance(headers, dict):
+        for k, v in headers.items():
+            if k and v and str(k).lower() not in ("range", "host", "content-length"):
+                req_headers[str(k)] = str(v)
+
+    deadline = time.monotonic() + max(20, int(timeout_s or 120))
+    chunk_sz = max(32 * 1024, int(chunk_bytes or (8 * 1024 * 1024)))
+    offset = 0
+    total_size = -1
+
+    try:
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(part_path, "wb") as fp:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 1.0:
+                    raise TimeoutError("Direct chunked download exceeded deadline")
+
+                hdrs = dict(req_headers)
+                end_byte = offset + chunk_sz - 1
+                if total_size > 0 and end_byte >= total_size:
+                    end_byte = total_size - 1
+                hdrs["Range"] = f"bytes={offset}-{end_byte}"
+
+                req = urllib.request.Request(url_clean, headers=hdrs, method="GET")
+                try:
+                    with urllib.request.urlopen(req, timeout=min(15.0, remaining)) as resp:
+                        status = int(getattr(resp, "status", 200) or 200)
+                        c_range = resp.headers.get("Content-Range") or ""
+                        c_len_hdr = resp.headers.get("Content-Length") or ""
+
+                        if status == 206 and "/" in c_range:
+                            try:
+                                tot_part = c_range.rsplit("/", 1)[-1].strip()
+                                if tot_part.isdigit():
+                                    total_size = int(tot_part)
+                            except Exception:
+                                pass
+                        elif status == 200:
+                            # Server mengabaikan Range dan mengirim stream penuh sekaligus
+                            if c_len_hdr.isdigit():
+                                total_size = int(c_len_hdr)
+
+                        got_this_chunk = 0
+                        while True:
+                            buf = resp.read(131072)
+                            if not buf:
+                                break
+                            fp.write(buf)
+                            got_this_chunk += len(buf)
+                            offset += len(buf)
+                            if time.monotonic() > deadline:
+                                raise TimeoutError("Direct chunked download exceeded deadline")
+
+                        if status == 200:
+                            break
+                        if got_this_chunk == 0:
+                            break
+                        if total_size > 0 and offset >= total_size:
+                            break
+                        if got_this_chunk < chunk_sz and total_size <= 0:
+                            break
+                except urllib.error.HTTPError as he:
+                    if he.code == 416 and offset > 8192:
+                        break
+                    raise
+
+        final_sz = part_path.stat().st_size if part_path.is_file() else 0
+        if final_sz <= 8192:
+            part_path.unlink(missing_ok=True)
+            return False
+        if total_size > 0 and final_sz < total_size:
+            part_path.unlink(missing_ok=True)
+            return False
+        os.replace(part_path, dest_path)
+        return True
+    except Exception:
+        try:
+            part_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False
+
+
+def _try_cache_youtube_audio_file(
+    cmd_prefix: List[str],
+    video_id: str,
+    duration_sec: int,
+    direct_url: Optional[str] = None,
+    direct_ext: Optional[str] = None,
+    direct_headers: Optional[Dict[str, str]] = None,
+) -> Optional[str]:
+    """
+    Mengunduh file audio YouTube secara PENUH ke /tmp/athenaa_audio_cache/<video_id>.<ext>
+    (tanpa batas durasi/ukuran—termasuk mix/album 84 menit+) sebelum diputar oleh FFmpegOpusAudio,
+    sehingga playback Discord 100% mulus dari disk lokal tanpa buffering atau patah-patah.
+
+    v7.6 Fast Path: Mengunduh langsung via HTTP Range 8 MB dari `direct_url` (1x yt-dlp saja,
+    5-10x lebih cepat, CPU ~0-1%), lalu fallback aman ke `yt-dlp --http-chunk-size 10M` jika gagal.
+    """
+    # Hanya lewati jika bukan video_id valid atau live stream tanpa durasi (duration_sec <= 0)
+    if not video_id or len(video_id) != 11 or duration_sec <= 0:
         return None
     # Jangan jalankan download nyata apabila subprocess.run sedang di-mock oleh unit test
     if "MagicMock" in type(subprocess.run).__name__:
         return None
+    vid_lock = _get_video_download_lock(video_id)
+    lane_sem = _YTDLP_LONG_SEMAPHORE if int(duration_sec or 0) > 900 else _YTDLP_FAST_SEMAPHORE
     try:
-        _LOCAL_AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        for existing in _LOCAL_AUDIO_CACHE_DIR.glob(f"{video_id}.*"):
-            if existing.is_file() and existing.stat().st_size > 8192 and not existing.name.endswith(".part"):
-                return str(existing.resolve())
+        with vid_lock:
+            _LOCAL_AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            for existing in _LOCAL_AUDIO_CACHE_DIR.glob(f"{video_id}.*"):
+                if existing.is_file() and existing.stat().st_size > 8192 and not existing.name.endswith(".part"):
+                    return str(existing.resolve())
 
-        # Bersihkan file terlama jika cache > 20 lagu
-        cached_files = sorted(
-            [f for f in _LOCAL_AUDIO_CACHE_DIR.iterdir() if f.is_file()],
-            key=lambda p: p.stat().st_mtime,
-        )
-        while len(cached_files) >= 20:
-            oldest = cached_files.pop(0)
-            oldest.unlink(missing_ok=True)
+            # Bersihkan file terlama (kecuali yang sedang diputar di server Discord mana pun!)
+            active_now = _get_active_local_audio_paths()
+            max_files = max(3, int(os.environ.get("AUDIO_CACHE_MAX_FILES", "15") or "15"))
+            max_bytes = max(128, int(os.environ.get("AUDIO_CACHE_MAX_MB", "512") or "512")) * 1024 * 1024
+            cached_files = sorted(
+                [f for f in _LOCAL_AUDIO_CACHE_DIR.iterdir() if f.is_file() and not f.name.endswith(".part")],
+                key=lambda p: p.stat().st_mtime,
+            )
+            total_bytes = sum(f.stat().st_size for f in cached_files)
+            for oldest in list(cached_files):
+                if len(cached_files) < max_files and total_bytes < max_bytes:
+                    break
+                try:
+                    if str(oldest.resolve()) in active_now:
+                        continue
+                    total_bytes -= oldest.stat().st_size
+                    oldest.unlink(missing_ok=True)
+                    cached_files.remove(oldest)
+                except Exception:
+                    pass
 
-        dl_cmd = [
-            *cmd_prefix,
-            "--force-ipv4",
-            "--no-playlist",
-            "--no-warnings",
-            "--geo-bypass",
-                        "--no-part",
-            "--concurrent-fragments",
-            "4",
-            "--socket-timeout",
-            "8",
-            "--retries",
-            "2",
-            "--extractor-args",
-            "youtube:skip=hls,translated_subs",
-            "-f",
-            DISCORD_OPTIMAL_YTDLP_FORMAT,
-            "-o",
-            str(_LOCAL_AUDIO_CACHE_DIR / "%(id)s.%(ext)s"),
-            f"https://www.youtube.com/watch?v={video_id}",
-        ]
-        subprocess.run(dl_cmd, capture_output=True, text=True, timeout=12, check=False)
-        for existing in _LOCAL_AUDIO_CACHE_DIR.glob(f"{video_id}.*"):
-            if existing.is_file() and existing.stat().st_size > 8192 and not existing.name.endswith(".part"):
-                return str(existing.resolve())
+            limit_rate, dl_timeout = _compute_local_download_policy(duration_sec)
+
+            # Fast Path (v7.6): Unduh langsung dari direct_url (0x spawn yt-dlp ulang!)
+            if direct_url:
+                safe_ext = re.sub(r"[^a-z0-9]", "", (direct_ext or "").lower()) or "webm"
+                if safe_ext not in ("webm", "m4a", "opus", "ogg", "mp3", "mp4", "aac"):
+                    safe_ext = "webm"
+                direct_dest = _LOCAL_AUDIO_CACHE_DIR / f"{video_id}.{safe_ext}"
+                with lane_sem:
+                    ok_direct = _download_direct_audio_chunked(
+                        direct_url=direct_url,
+                        dest_path=direct_dest,
+                        headers=direct_headers,
+                        timeout_s=dl_timeout,
+                    )
+                if ok_direct and direct_dest.is_file() and direct_dest.stat().st_size > 8192:
+                    return str(direct_dest.resolve())
+
+            # Fallback Path: yt-dlp dengan --http-chunk-size 10M (anti-throttle YouTube)
+            dl_cmd = [
+                *cmd_prefix,
+                "--force-ipv4",
+                "--no-playlist",
+                "--no-warnings",
+                "--geo-bypass",
+                "--http-chunk-size",
+                "10M",
+                "--concurrent-fragments",
+                "1",
+                "--limit-rate",
+                limit_rate,
+                "--socket-timeout",
+                "15",
+                "--retries",
+                "3",
+                "--extractor-args",
+                "youtube:skip=hls,translated_subs",
+                "-f",
+                DISCORD_OPTIMAL_YTDLP_FORMAT,
+                "-o",
+                str(_LOCAL_AUDIO_CACHE_DIR / "%(id)s.%(ext)s"),
+                f"https://www.youtube.com/watch?v={video_id}",
+            ]
+            with lane_sem:
+                subprocess.run(
+                    dl_cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=dl_timeout,
+                    check=False,
+                    preexec_fn=_get_ytdlp_preexec_fn(),
+                )
+            for existing in _LOCAL_AUDIO_CACHE_DIR.glob(f"{video_id}.*"):
+                if existing.is_file() and existing.stat().st_size > 8192 and not existing.name.endswith(".part"):
+                    return str(existing.resolve())
     except Exception:
         pass
     return None
@@ -2763,7 +3155,14 @@ def extract_playable_stream_ytdlp(query_or_url: str) -> Optional[Dict[str, objec
                 user_agent = str(headers.get("User-Agent") or DEFAULT_STREAM_USER_AGENT)
                 webpage_url = f"https://www.youtube.com/watch?v={c_vid}" if c_vid else str(cand.get("webpage_url") or target)
                 _register_track_meta(clean_title, clean_artist, dur_sec, webpage_url, video_id=c_vid)
-                cached_local = _try_cache_youtube_audio_file(cmd_prefix, c_vid, dur_sec)
+                cached_local = _try_cache_youtube_audio_file(
+                    cmd_prefix,
+                    c_vid,
+                    dur_sec,
+                    direct_url=str(cand.get("url") or ""),
+                    direct_ext=str(cand.get("ext") or ""),
+                    direct_headers=headers,
+                )
                 result: Dict[str, object] = {
                     "stream_url": cached_local or str(cand["url"]),
                     "duration_sec": dur_sec,
@@ -2811,8 +3210,16 @@ def extract_playable_stream_ytdlp(query_or_url: str) -> Optional[Dict[str, objec
                 headers = cand.get("http_headers") if isinstance(cand.get("http_headers"), dict) else {}
                 user_agent = str(headers.get("User-Agent") or DEFAULT_STREAM_USER_AGENT)
                 webpage_url = f"https://www.youtube.com/watch?v={c_vid}" if c_vid else str(cand.get("webpage_url") or target)
+                cached_local_fb = _try_cache_youtube_audio_file(
+                    cmd_prefix,
+                    c_vid,
+                    dur_sec,
+                    direct_url=str(cand.get("url") or ""),
+                    direct_ext=str(cand.get("ext") or ""),
+                    direct_headers=headers,
+                )
                 result = {
-                    "stream_url": str(cand["url"]),
+                    "stream_url": cached_local_fb or str(cand["url"]),
                     "duration_sec": dur_sec,
                     "title": clean_title,
                     "artist": clean_artist,

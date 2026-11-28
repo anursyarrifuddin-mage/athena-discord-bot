@@ -271,6 +271,44 @@ CREATE TABLE IF NOT EXISTS ai_channel_chat_memory (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_chat_mem_channel ON ai_channel_chat_memory(channel_id, id DESC);
 
+
+CREATE TABLE IF NOT EXISTS music_wrapped_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    track_title TEXT NOT NULL,
+    track_artist TEXT NOT NULL,
+    video_id TEXT DEFAULT '',
+    duration_sec INTEGER NOT NULL DEFAULT 0,
+    requester_id TEXT DEFAULT '',
+    requester_name TEXT DEFAULT '',
+    played_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_music_wrapped_guild ON music_wrapped_history(guild_id, played_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    remind_at TEXT NOT NULL,
+    notified INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_reminders_due ON user_reminders(notified, remind_at);
+
+
+CREATE TABLE IF NOT EXISTS user_reputations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    giver_id TEXT NOT NULL,
+    receiver_id TEXT NOT NULL,
+    given_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_rep_receiver ON user_reputations(guild_id, receiver_id);
+CREATE INDEX IF NOT EXISTS idx_user_rep_giver ON user_reputations(guild_id, giver_id, given_at DESC);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
     log_id TEXT PRIMARY KEY,
     guild_id TEXT NOT NULL,
@@ -337,6 +375,8 @@ class DatabaseManager:
             self._safe_add_column(conn, "guild_settings", "modlog_channel_id TEXT DEFAULT ''")
             self._safe_add_column(conn, "guild_settings", "ai_chat_enabled INTEGER NOT NULL DEFAULT 1")
             self._safe_add_column(conn, "guild_settings", "announce_next_track INTEGER NOT NULL DEFAULT 1")
+            self._safe_add_column(conn, "guild_settings", "music_247_mode INTEGER NOT NULL DEFAULT 0")
+            self._safe_add_column(conn, "guild_settings", "music_autoleave_minutes INTEGER NOT NULL DEFAULT 5")
             self._safe_add_column(conn, "discord_sessions", "is_owner INTEGER NOT NULL DEFAULT 0")
             self._safe_add_column(conn, "discord_sessions", "has_dj_role INTEGER NOT NULL DEFAULT 0")
             self._safe_add_column(conn, "discord_sessions", "is_admin INTEGER NOT NULL DEFAULT 0")
@@ -423,6 +463,203 @@ class DatabaseManager:
                 """,
                 (settings.main_guild_id, settings.owner_discord_id, now_iso, now_iso),
             )
+
+
+
+    # =========================================================================
+    # Athenaa v8.0: Server Music Wrapped Stats & Natural User Reminders
+    # =========================================================================
+    def record_music_play(
+        self,
+        guild_id: str,
+        track_title: str,
+        track_artist: str = "",
+        video_id: str = "",
+        duration_sec: int = 0,
+        requester_id: str = "",
+        requester_name: str = "",
+    ) -> None:
+        gid = str(guild_id or "").strip()
+        title = str(track_title or "").strip()
+        if not gid or not title:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO music_wrapped_history
+                    (guild_id, track_title, track_artist, video_id, duration_sec, requester_id, requester_name, played_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    gid,
+                    title[:180],
+                    str(track_artist or "Unknown Artist")[:120],
+                    str(video_id or "")[:32],
+                    max(0, int(duration_sec or 0)),
+                    str(requester_id or "")[:40],
+                    str(requester_name or "Listener")[:80],
+                    now_iso,
+                ),
+            )
+
+    def get_guild_music_stats(self, guild_id: str, limit: int = 8) -> dict:
+        gid = str(guild_id or "").strip()
+        lim = max(1, min(20, int(limit or 8)))
+        with self.transaction() as conn:
+            totals = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(SUM(duration_sec), 0) AS total_sec FROM music_wrapped_history WHERE guild_id = ?",
+                (gid,),
+            ).fetchone()
+            top_tracks = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT track_title AS title, track_artist AS artist, COUNT(*) AS plays,
+                           COALESCE(SUM(duration_sec), 0) AS total_sec
+                    FROM music_wrapped_history
+                    WHERE guild_id = ?
+                    GROUP BY LOWER(track_title), LOWER(track_artist)
+                    ORDER BY plays DESC, total_sec DESC
+                    LIMIT ?
+                    """,
+                    (gid, lim),
+                ).fetchall()
+            ]
+            top_artists = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT track_artist AS artist, COUNT(*) AS plays
+                    FROM music_wrapped_history
+                    WHERE guild_id = ? AND TRIM(track_artist) != ''
+                    GROUP BY LOWER(track_artist)
+                    ORDER BY plays DESC
+                    LIMIT ?
+                    """,
+                    (gid, lim),
+                ).fetchall()
+            ]
+            top_requesters = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT requester_name AS name, requester_id AS user_id, COUNT(*) AS plays
+                    FROM music_wrapped_history
+                    WHERE guild_id = ? AND TRIM(requester_name) != '' AND LOWER(requester_name) NOT LIKE '%autoplay%'
+                    GROUP BY COALESCE(NULLIF(requester_id, ''), LOWER(requester_name))
+                    ORDER BY plays DESC
+                    LIMIT ?
+                    """,
+                    (gid, lim),
+                ).fetchall()
+            ]
+        return {
+            "guild_id": gid,
+            "total_plays": int(totals["cnt"] if totals else 0),
+            "total_duration_sec": int(totals["total_sec"] if totals else 0),
+            "top_tracks": top_tracks,
+            "top_artists": top_artists,
+            "top_requesters": top_requesters,
+        }
+
+    def get_global_public_stats(self) -> dict:
+        with self.transaction() as conn:
+            plays = conn.execute("SELECT COUNT(*) AS c FROM music_wrapped_history").fetchone()
+            guilds = conn.execute("SELECT COUNT(*) AS c FROM guild_settings").fetchone()
+            users = conn.execute("SELECT COUNT(*) AS c FROM level_profiles").fetchone()
+        return {
+            "total_plays": int(plays["c"] if plays else 0),
+            "total_guilds_db": int(guilds["c"] if guilds else 0),
+            "total_users_rpg": int(users["c"] if users else 0),
+        }
+
+    def create_user_reminder(
+        self,
+        guild_id: str,
+        channel_id: str,
+        user_id: str,
+        username: str,
+        message: str,
+        remind_at_iso: str,
+    ) -> int:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO user_reminders (guild_id, channel_id, user_id, username, message, remind_at, notified, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    str(guild_id or ""),
+                    str(channel_id or ""),
+                    str(user_id or ""),
+                    str(username or "Member")[:80],
+                    str(message or "").strip()[:400],
+                    str(remind_at_iso or ""),
+                    now_iso,
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def list_due_reminders(self, now_iso: str) -> list:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM user_reminders WHERE notified = 0 AND remind_at <= ? ORDER BY remind_at ASC LIMIT 25",
+                (now_iso,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_reminder_sent(self, reminder_id: int) -> None:
+        with self.transaction() as conn:
+            conn.execute("UPDATE user_reminders SET notified = 1 WHERE id = ?", (int(reminder_id),))
+
+    def list_user_reminders(self, guild_id: str, user_id: str) -> list:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM user_reminders WHERE guild_id = ? AND user_id = ? AND notified = 0 ORDER BY remind_at ASC LIMIT 20",
+                (str(guild_id), str(user_id)),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_user_reminder(self, reminder_id: int, user_id: str) -> bool:
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "DELETE FROM user_reminders WHERE id = ? AND user_id = ?",
+                (int(reminder_id), str(user_id)),
+            )
+            return cur.rowcount > 0
+
+
+
+    def get_user_reputation(self, guild_id: str, user_id: str) -> int:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM user_reputations WHERE guild_id = ? AND receiver_id = ?",
+                (str(guild_id), str(user_id)),
+            ).fetchone()
+        return int(row["c"] if row else 0)
+
+    def give_user_reputation(self, guild_id: str, giver_id: str, receiver_id: str) -> tuple:
+        from datetime import timedelta
+        now_dt = datetime.now(timezone.utc)
+        cutoff = (now_dt - timedelta(hours=24)).isoformat()
+        with self.transaction() as conn:
+            recent = conn.execute(
+                "SELECT given_at FROM user_reputations WHERE guild_id = ? AND giver_id = ? AND given_at > ? ORDER BY given_at DESC LIMIT 1",
+                (str(guild_id), str(giver_id), cutoff),
+            ).fetchone()
+            if recent:
+                return False, "Kamu sudah memberikan reputasi dalam 24 jam terakhir. Coba lagi besok ya!", self.get_user_reputation(guild_id, receiver_id)
+            conn.execute(
+                "INSERT INTO user_reputations (guild_id, giver_id, receiver_id, given_at) VALUES (?, ?, ?, ?)",
+                (str(guild_id), str(giver_id), str(receiver_id), now_dt.isoformat()),
+            )
+            tot_row = conn.execute(
+                "SELECT COUNT(*) AS c FROM user_reputations WHERE guild_id = ? AND receiver_id = ?",
+                (str(guild_id), str(receiver_id)),
+            ).fetchone()
+            return True, "OK", int(tot_row["c"] if tot_row else 1)
 
 
 db_manager = DatabaseManager()

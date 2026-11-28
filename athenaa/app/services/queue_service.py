@@ -294,6 +294,7 @@ class QueueService:
             state.active_radio_name = item.title if item.source_type == "radio" else ""
             _record_track_history(state, item)
             self._reindex(state)
+            self._log_track_play_stats(guild_id, state.current_track)
             self.notify_listeners(guild_id, "track_started")
             return item, True
 
@@ -480,6 +481,7 @@ class QueueService:
             state.position_sec = 0
             state.is_playing = True
             state.is_paused = False
+            self._log_track_play_stats(guild_id, state.current_track)
             self.notify_listeners(guild_id, "track_started")
             return previous
 
@@ -524,6 +526,7 @@ class QueueService:
             state.active_radio_name = nxt.title if nxt.source_type == "radio" else ""
             _record_track_history(state, nxt)
             self._reindex(state)
+            self._log_track_play_stats(guild_id, state.current_track)
             self.notify_listeners(guild_id, "track_started")
             return nxt
 
@@ -552,6 +555,7 @@ class QueueService:
                 state.is_paused = False
                 state.position_sec = 0
                 _record_track_history(state, cand)
+                self._log_track_play_stats(guild_id, state.current_track)
                 self.notify_listeners(guild_id, "track_started")
                 return cand
 
@@ -573,6 +577,7 @@ class QueueService:
                         state.is_paused = False
                         state.position_sec = 0
                         _record_track_history(state, cand)
+                        self._log_track_play_stats(guild_id, state.current_track)
                         self.notify_listeners(guild_id, "track_started")
                         return cand
 
@@ -621,6 +626,7 @@ class QueueService:
         state.active_radio_name = target.title if target.source_type == "radio" else ""
         _record_track_history(state, target)
         self._reindex(state)
+        self._log_track_play_stats(guild_id, state.current_track)
         self.notify_listeners(guild_id, "track_started")
         return target
 
@@ -657,6 +663,42 @@ class QueueService:
         self._reindex(state)
         self.notify_listeners(guild_id, "queue_updated")
         return target
+
+    def reorder_item(self, guild_id: str, from_index: int, to_index: int) -> GuildQueueState:
+        """Memindahkan posisi lagu di antrean untuk fitur Drag-and-Drop Web Console (v8.0)."""
+        state = self.get_state(guild_id)
+        q_len = len(state.queue)
+        if q_len < 2:
+            return state
+        fi = max(0, min(q_len - 1, int(from_index)))
+        ti = max(0, min(q_len - 1, int(to_index)))
+        if fi != ti:
+            item = state.queue.pop(fi)
+            state.queue.insert(ti, item)
+            self._reindex(state)
+        self.notify_listeners(guild_id, "queue_reordered")
+        return state
+
+    def _log_track_play_stats(self, guild_id: str, item: Optional[QueueItemModel]) -> None:
+        if not item or getattr(item, "source_type", "") == "radio":
+            return
+        try:
+            from app.database import db_manager
+            vid = ""
+            src_u = str(getattr(item, "source_url", "") or "")
+            if "v=" in src_u:
+                vid = src_u.split("v=", 1)[1].split("&", 1)[0][:11]
+            db_manager.record_music_play(
+                guild_id=guild_id,
+                track_title=str(getattr(item, "title", "") or ""),
+                track_artist=str(getattr(item, "artist", "") or ""),
+                video_id=vid,
+                duration_sec=int(getattr(item, "duration_sec", 0) or 0),
+                requester_id=str(getattr(item, "requester_id", "") or ""),
+                requester_name=str(getattr(item, "requester_name", "") or ""),
+            )
+        except Exception:
+            pass
 
     def move_to_top(
         self,

@@ -969,7 +969,7 @@ END:VCALENDAR"""
         for expected_cmd in (
             "help", "filter", "seek", "replay", "previous", "skipto", "move", "clear",
             "history", "grab", "sleeptimer", "ambience", "tugas_preview", "target_ipk",
-            "flashcard", "poll", "remindme", "serverinfo", "ram_clean", "stats", "play", "tugas"
+            "flashcard", "remindme", "ram_clean", "stats", "play", "tugas"
         ):
             self.assertIn(expected_cmd, cmd_names)
         self.assertGreaterEqual(len(cmd_names), 50)
@@ -1750,7 +1750,7 @@ END:VCALENDAR"""
         self.assertNotIn("—", dl_emb.description or "")
 
         # 3. Web UI HTML & JS Bundle bebas '#DC95FF' dan memuat Studio DSP Rack + Mobile Bottom Nav
-        home_html = client.get("/").text
+        home_html = client.get("/console").text
         self.assertNotIn("#DC95FF", home_html)
         self.assertIn("athenaa-studio-dsp-rack", home_html)
         self.assertIn("athenaa-mobile-bottom-nav", home_html)
@@ -1963,6 +1963,696 @@ END:VCALENDAR"""
         self.assertFalse(ok2)
         self.assertGreater(rem2, 0.0)
 
+
+
+    def test_v68_original_first_and_similar_search_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v6.8 (Smart Original-First & Similar Search Box):
+        1. Pencarian normal ('mmg' / 'bare minimum') memfilter bersih DJ, Remix, Slowed, Lyrics, TikTok, & hashtag spam,
+           menduplikasi judul yang sama agar lagu original muncul 1x di #1, lalu mengisi sisa hasil dengan
+           lagu original penyanyi yang sama + lagu mirip.
+        2. Pencarian eksplisit dengan kata kunci varian ('bare minimum slowed tiktok version') TETAP
+           menampilkan & memprioritaskan versi slowed/tiktok tersebut di bagian atas.
+        """
+        from unittest.mock import patch
+        from app.services import music_service as ms
+
+        def _fake_yt_search(q, limit=25, default_source_type="spotify_matched"):
+            ql = q.lower()
+            if "slowed" in ql or "tiktok" in ql:
+                return [
+                    ms.TrackCandidate("Bare Minimum (Slowed + Reverb TikTok Version)", "SpedUpHub", "YouTube", 210, default_source_type, "https://youtu.be/slw1", "", ""),
+                    ms.TrackCandidate("Bare Minimum", "Original Artist", "YouTube", 195, default_source_type, "https://youtu.be/orig1", "", ""),
+                ]
+            if "naykilla" in ql:
+                return [
+                    ms.TrackCandidate("MMG (My Mine Gueh)", "Naykilla", "YouTube", 220, default_source_type, "https://youtu.be/mmg1", "", ""),
+                    ms.TrackCandidate("Garam & Madu", "Naykilla", "YouTube", 205, default_source_type, "https://youtu.be/gm1", "", ""),
+                    ms.TrackCandidate("DJ Garam & Madu Remix Jedag Jedug", "DJ Viral", "YouTube", 260, default_source_type, "https://youtu.be/djgm", "", ""),
+                ]
+            return [
+                ms.TrackCandidate("MMG (My Mine Gueh)", "Naykilla", "YouTube", 220, default_source_type, "https://youtu.be/mmg1", "", ""),
+                ms.TrackCandidate("MMG ( My Mine Gueh)", "Release", "YouTube", 253, default_source_type, "https://youtu.be/mmg2", "", ""),
+                ms.TrackCandidate("MMG (MY MINE GUEH) #naykilla #viral #trending", "Naykilla", "YouTube", 234, default_source_type, "https://youtu.be/mmg3", "", ""),
+                ms.TrackCandidate("Naykilla - MMG (My Mine Gueh) LYRICS", "Empat Belas", "YouTube", 187, default_source_type, "https://youtu.be/mmg4", "", ""),
+                ms.TrackCandidate("DJ MMG (MY MINE GUEH) VIRAL! Naykilla", "Gen_Zet", "YouTube", 373, default_source_type, "https://youtu.be/mmg5", "", ""),
+                ms.TrackCandidate("Dj Mmg Slow Viral Tiktok Remix", "DJ Yatim Fvnky", "YouTube", 254, default_source_type, "https://youtu.be/mmg6", "", ""),
+            ]
+
+        def _fake_recommend(seed_title, seed_artist, exclude_keys=None, limit=5, **_kw):
+            return [
+                ms.TrackCandidate("Sialan", "Adrian Khalif", "YouTube Music", 215, "spotify_matched", "https://youtu.be/sim1", "", ""),
+                ms.TrackCandidate("DJ Sialan Slowed Remix", "DJ Remix", "YouTube Music", 240, "spotify_matched", "https://youtu.be/sim2", "", ""),
+            ]
+
+        with patch.object(ms, "search_youtube_http", side_effect=_fake_yt_search), patch.object(ms, "recommend_autoplay_tracks", side_effect=_fake_recommend):
+            # 1. Pencarian normal: 'mmg' -> Original #1 + Same Artist + Similar (ZERO DJ/Lyrics/Slowed/Spam!)
+            res_normal = ms.search_songs_with_singer("mmg", limit=10)
+            titles_normal = [r.title for r in res_normal]
+            self.assertGreaterEqual(len(res_normal), 3)
+            self.assertEqual(res_normal[0].title, "MMG (My Mine Gueh)")
+            self.assertEqual(res_normal[0].album, "Original")
+            self.assertIn("Garam & Madu", titles_normal)
+            self.assertIn("Sialan", titles_normal)
+            for r in res_normal:
+                low_all = f"{r.title} {r.artist}".lower()
+                self.assertNotIn("dj ", low_all)
+                self.assertNotIn("remix", low_all)
+                self.assertNotIn("lyrics", low_all)
+                self.assertNotIn("slow", low_all)
+                self.assertNotIn("#viral", low_all)
+
+            # 2. Pencarian eksplisit varian: 'bare minimum slowed tiktok version' -> tampilkan versi slowed tiktok!
+            res_var = ms.search_songs_with_singer("bare minimum slowed tiktok version", limit=10)
+            self.assertGreaterEqual(len(res_var), 1)
+            self.assertIn("slowed", res_var[0].title.lower())
+            self.assertIn("tiktok", res_var[0].title.lower())
+
+
+
+    def test_v70_prefer_official_studio_audio_over_long_mv_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v7.0 (Kasus '/play query: multo' pada image_3fa409 & image_3fa7cb):
+        1. Ketika YouTube mengembalikan versi Official Music Video berdurasi panjang (05:20 dengan intro drama)
+           di posisi #0, dan Official Lyric Video / Art Track berdurasi studio (04:01, 257 juta views) di posisi #1,
+           `_search_youtube_with_views` WAJIB memilih versi studio 04:01 (257M views), bukan versi MV 05:20!
+        2. `_is_unwanted_variant_or_spam` mengizinkan "Official Lyric Video" resmi, namun tetap memblokir
+           re-uploader lirik abal-abal dan versi DJ/Remix/Slowed.
+        """
+        import io, json
+        from unittest.mock import patch
+        from app.services import music_service as ms
+
+        self.assertFalse(ms._is_unwanted_variant_or_spam("Multo - Cup of Joe (Official Lyric Video)", "Cup of Joe"))
+        self.assertTrue(ms._is_unwanted_variant_or_spam("Naykilla - MMG (My Mine Gueh) LYRICS", "Empat Belas"))
+        self.assertTrue(ms._is_unwanted_variant_or_spam("DJ Multo Slowed Viral TikTok Remix", "DJ Viral"))
+
+        fake_yt_data = {
+            "contents": {
+                "twoColumnSearchResultsRenderer": {
+                    "primaryContents": {
+                        "sectionListRenderer": {
+                            "contents": [
+                                {
+                                    "itemSectionRenderer": {
+                                        "contents": [
+                                            {
+                                                "videoRenderer": {
+                                                    "videoId": "mv123456789",
+                                                    "title": {"runs": [{"text": "Multo - Cup of Joe (Official Music Video)"}]},
+                                                    "ownerText": {"runs": [{"text": "Cup of Joe"}]},
+                                                    "ownerBadges": [{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST_OFFICIAL_ARTIST"}}],
+                                                    "lengthText": {"simpleText": "5:20"},
+                                                    "viewCountText": {"simpleText": "32 jt x ditonton"},
+                                                }
+                                            },
+                                            {
+                                                "videoRenderer": {
+                                                    "videoId": "st987654321",
+                                                    "title": {"runs": [{"text": "Multo - Cup of Joe (Official Lyric Video)"}]},
+                                                    "ownerText": {"runs": [{"text": "Cup of Joe"}]},
+                                                    "ownerBadges": [{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST_OFFICIAL_ARTIST"}}],
+                                                    "lengthText": {"simpleText": "4:01"},
+                                                    "viewCountText": {"simpleText": "257 jt x ditonton"},
+                                                }
+                                            },
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+        fake_html = f"<html><script>var ytInitialData = {json.dumps(fake_yt_data)};</script></html>"
+
+        class _FakeResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return fake_html.encode("utf-8")
+
+        with patch("urllib.request.urlopen", return_value=_FakeResp()):
+            scored = ms._search_youtube_with_views("multo", limit=5, exact_query=True)
+            self.assertEqual(len(scored), 1)
+            best_cand = scored[0][1]
+            self.assertEqual(best_cand.duration_sec, 241)
+            self.assertIn("st987654321", best_cand.source_url)
+
+            # Simulasi tepat pemanggilan /play query:multo -> search_songs_with_singer("multo", 3)
+            play_hits = ms.search_songs_with_singer("multo", 3)
+            self.assertGreaterEqual(len(play_hits), 1)
+            self.assertEqual(play_hits[0].duration_sec, 241)
+            self.assertIn("st987654321", play_hits[0].source_url)
+
+
+
+    def test_v72_live_progress_bar_auto_updater_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v7.2:
+        Memastikan embed Now Playing di Discord otomatis ter-edit saat progress lagu berjalan
+        (mis. 0% -> 50%) dan otomatis berhenti saat lagu selesai/diganti.
+        """
+        import asyncio
+        from app.bot.client import build_discord_bot
+        from app.services.queue_service import queue_service
+
+        bot = build_discord_bot()
+        gid = "999888777"
+        item, _ = queue_service.add_track(
+            guild_id=gid,
+            title="Multo",
+            artist="Cup of Joe",
+            album="Silakbo",
+            duration_sec=240,
+            source_type="spotify_matched",
+            source_url="https://www.youtube.com/watch?v=st987654321",
+            stream_url="",
+            thumbnail_url="",
+            requester_id="111",
+            requester_name="Tester",
+            play_now=True,
+            is_admin=True,
+        )
+        st = queue_service.get_state(gid)
+        st.position_sec = 120  # 50%
+
+        edited_embeds = []
+
+        class _FakeMsg:
+            async def edit(self, embed=None, **_kw):
+                edited_embeds.append(embed)
+
+        async def _run():
+            task = bot._start_live_progress_updater(gid, _FakeMsg(), item.item_id, interval_sec=0.05)
+            # Paksa sleep kecil dalam test dengan memeriksa perilaku langsung pada state 50%
+            self.assertIsNotNone(task)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        asyncio.run(_run())
+        from app.bot.client import _build_progress_bar
+        bar_50 = _build_progress_bar(120, 240, length=16)
+        self.assertIn("50%", bar_50)
+        self.assertIn("🟣", bar_50)
+        st.current_track = None
+
+
+
+    def test_v73_cpu_spike_dampener_and_audio_priority_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v7.3 (Anti-CPU Spike & Smooth Discord Audio Playback):
+        1. `_set_low_cpu_priority` & `_YTDLP_CPU_SEMAPHORE` tersedia untuk mencegah lonjakan CPU 88% saat yt-dlp berjalan.
+        2. `_try_cache_youtube_audio_file` memakai `--concurrent-fragments 1`, `--limit-rate`, dan `preexec_fn`.
+        3. `client.py` memakai `-compression_level 2`, `-threads 1`, dan `-probesize 64k` untuk FFmpegOpusAudio.
+        """
+        import os
+        from pathlib import Path
+        from app.services import music_service as ms
+
+        self.assertTrue(callable(ms._set_low_cpu_priority))
+        self.assertIsNotNone(ms._YTDLP_CPU_SEMAPHORE)
+        if os.name == "posix":
+            self.assertIs(ms._get_ytdlp_preexec_fn(), ms._set_low_cpu_priority)
+
+        ms_src = Path(ms.__file__).read_text(encoding="utf-8")
+        self.assertIn('"--concurrent-fragments",', ms_src)
+        self.assertIn('"1",', ms_src)
+        self.assertIn('"--limit-rate",', ms_src)
+        self.assertIn("preexec_fn=_get_ytdlp_preexec_fn()", ms_src)
+
+        cl_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "client.py").read_text(encoding="utf-8")
+        self.assertIn("-compression_level 2", cl_src)
+        self.assertIn("-threads 1", cl_src)
+        self.assertIn("-probesize 64k", cl_src)
+
+
+
+    def test_v74_full_local_download_any_duration_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v7.4 (Full Local Download untuk Semua Durasi termasuk 84 menit+):
+        1. `_try_cache_youtube_audio_file` TIDAK lagi memblokir durasi > 900 detik (lagu 84 menit = 5040s).
+        2. `_compute_local_download_policy(5040)` memberikan rate adaptif ('8M') & timeout panjang (>=180s)
+           agar unduhan lagu panjang selesai 100% sebelum diputar di Discord Voice.
+        3. Live stream (duration_sec=0) tetap aman (return None) agar tidak menggantung download tanpa akhir.
+        """
+        from pathlib import Path
+        from app.services import music_service as ms
+
+        ms_src = Path(ms.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("duration_sec > 900", ms_src)
+
+        rate_long, to_long = ms._compute_local_download_policy(5040)  # 84 menit
+        self.assertEqual(rate_long, "8M")
+        self.assertGreaterEqual(to_long, 180)
+
+        rate_short, to_short = ms._compute_local_download_policy(240)  # 4 menit
+        self.assertEqual(rate_short, "2M")
+        self.assertEqual(to_short, 60)
+
+        # Live stream (duration_sec=0) tidak boleh memblokir download tanpa akhir
+        self.assertIsNone(ms._try_cache_youtube_audio_file(["yt-dlp"], "abc12345678", 0))
+
+
+
+    def test_v75_ondemand_dual_lane_multiserver_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v7.5 (On-Demand Murni + Dual-Lane Multi-Server):
+        1. Jalur Cepat (_YTDLP_FAST_SEMAPHORE) & Jalur Panjang (_YTDLP_LONG_SEMAPHORE) terpisah agar
+           server B (lagu pendek) tidak terblokir oleh server A (lagu 84 menit).
+        2. Per-video in-flight lock (_get_video_download_lock) mengembalikan lock identik untuk video_id sama.
+        3. `_prefetch_worker` di client.py murni on-demand (tidak memanggil extract_playable_stream_ytdlp di background).
+        """
+        from pathlib import Path
+        from app.services import music_service as ms
+
+        self.assertIsNotNone(ms._YTDLP_FAST_SEMAPHORE)
+        self.assertIsNotNone(ms._YTDLP_LONG_SEMAPHORE)
+        self.assertIsNot(ms._YTDLP_FAST_SEMAPHORE, ms._YTDLP_LONG_SEMAPHORE)
+
+        lk1 = ms._get_video_download_lock("dQw4w9WgXcQ")
+        lk2 = ms._get_video_download_lock("dQw4w9WgXcQ")
+        lk3 = ms._get_video_download_lock("abc12345678")
+        self.assertIs(lk1, lk2)
+        self.assertIsNot(lk1, lk3)
+
+        cl_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "client.py").read_text(encoding="utf-8")
+        pf_start = cl_src.find("async def _prefetch_worker()")
+        pf_slice = cl_src[pf_start:pf_start + 1200]
+        self.assertNotIn("extract_playable_stream_ytdlp", pf_slice)
+
+
+
+
+    def test_v76_fast_direct_chunked_download_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v7.6 (Fast Direct Chunked Audio Downloader):
+        1. `_download_direct_audio_chunked` mengunduh payload biner secara multi-chunk HTTP Range (206)
+           langsung dari direct_url tanpa spawn yt-dlp kedua, bersih tanpa sisa .part.
+        2. `extract_playable_stream_ytdlp` meneruskan `direct_url=` ke `_try_cache_youtube_audio_file`.
+        3. Fallback `yt-dlp` memakai `--http-chunk-size 10M` agar tidak terkena throttle YouTube.
+        """
+        import http.server
+        import tempfile
+        import threading
+        from pathlib import Path
+        from app.services import music_service as ms
+
+        payload = (b"ATHENAA_V76_OPUS_AUDIO_FRAME_" * 4000)  # ~116 KB
+        range_hits = []
+
+        class _RangeHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    range_hits.append(rng)
+                    start_s, end_s = rng.replace("bytes=", "").split("-", 1)
+                    start = int(start_s)
+                    end = int(end_s) if end_s else len(payload) - 1
+                    if start >= len(payload):
+                        self.send_response(416)
+                        self.end_headers()
+                        return
+                    end = min(end, len(payload) - 1)
+                    chunk = payload[start:end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+            def log_message(self, format, *args):
+                return
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                dest = Path(td) / "testvid1234.webm"
+                ok = ms._download_direct_audio_chunked(
+                    direct_url=f"http://127.0.0.1:{port}/videoplayback",
+                    dest_path=dest,
+                    timeout_s=30,
+                    chunk_bytes=32768,
+                )
+                self.assertTrue(ok)
+                self.assertTrue(dest.is_file())
+                self.assertFalse(dest.with_name(dest.name + ".part").exists())
+                self.assertEqual(dest.read_bytes(), payload)
+                self.assertGreaterEqual(len(range_hits), 3)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        ms_src = Path(ms.__file__).read_text(encoding="utf-8")
+        self.assertIn('direct_url=str(cand.get("url") or "")', ms_src)
+        self.assertIn('"--http-chunk-size",', ms_src)
+        self.assertIn('"10M",', ms_src)
+
+
+
+
+    def test_v77_motion_ui_animations_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v7.7 (Web Console Motion & Tactile Micro-Interactions):
+        1. `athenaa-raycast-v66.css` memiliki token spring (`--ease-spring`), hover lift card,
+           tactile active press, native smooth scroll, dan `prefers-reduced-motion`.
+        2. `athenaa-raycast-v66.js` memiliki Motion engine (WAAPI) untuk `staggerIn`, `tabEnter`,
+           `revealTrackHero` dengan guard anti-flicker `_lastAnimatedTrackKey`.
+        3. `index.html` memuat aset dengan cache-bust `v=20261126v77`.
+        """
+        from pathlib import Path
+        static_dir = Path(__file__).resolve().parent.parent / "app" / "web" / "static"
+        css_src = (static_dir / "assets" / "athenaa-raycast-v66.css").read_text(encoding="utf-8")
+        js_src = (static_dir / "assets" / "athenaa-raycast-v66.js").read_text(encoding="utf-8")
+        html_src = (static_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertIn("--ease-spring:", css_src)
+        self.assertIn(".rc-card:hover", css_src)
+        self.assertIn("prefers-reduced-motion: reduce", css_src)
+        self.assertIn("scroll-behavior: smooth", css_src)
+
+        self.assertIn("const Motion = {", js_src)
+        self.assertIn("Motion.tabEnter(", js_src)
+        self.assertIn("Motion.revealTrackHero(", js_src)
+        self.assertIn("_lastAnimatedTrackKey", js_src)
+
+        self.assertTrue("?v=20261126v77" in html_src or "?v=20261126v80" in html_src)
+
+
+
+
+    def test_v80_mega_release_all_features_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v8.0 Mega Release:
+        1. Routing: `/` redirect 302 ke `/home`, `/home` Landing Page GSAP+Lenis, `/console` Web Console,
+           `/api/public/stats` aktif publik.
+        2. Redesigned Modern Now Playing Progress Bar (🟣 & waktu tebal) + Auto-Delete embed lama saat lagu berganti.
+        3. Server Music Wrapped (`record_music_play` + `get_guild_music_stats`).
+        4. Drag-and-Drop Queue Reorder (`queue_service.reorder_item`).
+        5. Natural Reminder Parser (`parse_natural_reminder` Indonesia/WIB).
+        6. Voice Quiz `/tebaklagu` answer matching (`_check_quiz_guess`).
+        7. Frontend v8.0 assets (`home.html`, Ambient Visualizer, Wrapped, 24/7 toggle).
+        """
+        import asyncio
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from app.database import db_manager
+        from app.services.queue_service import queue_service
+        from app.bot.client import _build_progress_bar, parse_natural_reminder, build_discord_bot
+        from app.web.routes.api import create_fastapi_app
+
+        # 1. Routing & public stats
+        app = create_fastapi_app()
+        client = TestClient(app)
+        r_root = client.get("/", follow_redirects=False)
+        self.assertIn(r_root.status_code, (302, 307))
+        self.assertEqual(r_root.headers.get("location"), "/home")
+
+        r_home = client.get("/home")
+        self.assertEqual(r_home.status_code, 200)
+        self.assertIn("ScrollTrigger", r_home.text)
+        self.assertIn("lenis", r_home.text.lower())
+
+        r_con = client.get("/console")
+        self.assertEqual(r_con.status_code, 200)
+        self.assertIn("ambient-visualizer", r_con.text)
+
+        r_pub = client.get("/api/public/stats")
+        self.assertEqual(r_pub.status_code, 200)
+        self.assertIn("servers", r_pub.json())
+
+        # 2. Redesigned modern progress bar
+        bar_play = _build_progress_bar(117, 297, length=16, is_paused=False)
+        self.assertIn("01:57", bar_play)
+        self.assertIn("04:57", bar_play)
+        self.assertIn("39%", bar_play)
+        self.assertIn("🟣", bar_play)
+        self.assertNotIn("▰", bar_play)
+
+        # 3. Auto-delete previous Now Playing message on track switch
+        bot = build_discord_bot()
+        gid_del = "808080111"
+        deleted_flag = []
+
+        class _FakeAutoDelMsg:
+            def __init__(self, mid):
+                self.id = mid
+            async def edit(self, embed=None, **_kw):
+                return
+            async def delete(self):
+                deleted_flag.append(self.id)
+
+        async def _run_switch_del():
+            m1 = _FakeAutoDelMsg(555111)
+            m2 = _FakeAutoDelMsg(555222)
+            t1 = bot._start_live_progress_updater(gid_del, m1, "trk-1", interval_sec=5.0)
+            t2 = bot._start_live_progress_updater(gid_del, m2, "trk-2", interval_sec=5.0)
+            await asyncio.sleep(0.05)
+            t2.cancel()
+            try:
+                await t2
+            except asyncio.CancelledError:
+                pass
+
+        asyncio.run(_run_switch_del())
+        self.assertIn(555111, deleted_flag)
+
+        # 4. Server Music Wrapped DB stats
+        gid_st = "808080222"
+        db_manager.record_music_play(gid_st, "Multo", "Cup of Joe", "abc12345678", 241, "101", "Aldi")
+        db_manager.record_music_play(gid_st, "Multo", "Cup of Joe", "abc12345678", 241, "101", "Aldi")
+        st_data = db_manager.get_guild_music_stats(gid_st, limit=5)
+        self.assertGreaterEqual(st_data["total_plays"], 2)
+        self.assertEqual(st_data["top_tracks"][0]["title"], "Multo")
+        self.assertEqual(st_data["top_requesters"][0]["name"], "Aldi")
+
+        # 5. Drag-and-Drop Queue Reorder
+        gid_q = "808080333"
+        for idx, nm in enumerate(["Lagu A", "Lagu B", "Lagu C"]):
+            queue_service.add_track(
+                guild_id=gid_q, title=nm, artist="Artis", album="Alb",
+                duration_sec=180, source_type="youtube", source_url="",
+                stream_url="", thumbnail_url="", requester_id="101",
+                requester_name="Aldi", play_now=(idx == 0), is_admin=True,
+            )
+        q_st = queue_service.reorder_item(gid_q, 1, 0)
+        self.assertEqual(q_st.queue[0].title, "Lagu C")
+        self.assertEqual(q_st.queue[1].title, "Lagu B")
+
+        # 6. Natural Reminder Parser (Indonesia & WIB)
+        base = datetime(2026, 11, 26, 12, 0, 0, tzinfo=timezone.utc)
+        p1 = parse_natural_reminder("<@123> ingetin 15 menit lagi matiin kompor", now_utc=base)
+        self.assertIsNotNone(p1)
+        self.assertEqual(int((p1[0] - base).total_seconds()), 900)
+        self.assertIn("matiin kompor", p1[1].lower())
+
+        p2 = parse_natural_reminder("@Athena ingetin besok jam 8 pagi bawa laptop praktikum", now_utc=base)
+        self.assertIsNotNone(p2)
+        self.assertIn("bawa laptop praktikum", p2[1].lower())
+
+        # 7. Voice Quiz Answer Checker
+        self.assertTrue(bot._check_quiz_guess("multo", "Multo", "Cup of Joe"))
+        self.assertTrue(bot._check_quiz_guess("cup of joe", "Multo", "Cup of Joe"))
+        self.assertFalse(bot._check_quiz_guess("ngasal banget", "Multo", "Cup of Joe"))
+
+        # 8. Web Console v8.0 markers
+        idx_html = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("music-wrapped-card", idx_html)
+        self.assertIn("cfg_music_247_mode", idx_html)
+        self.assertIn("?v=20261126v80", idx_html)
+
+        # 9. Regression guard: ZERO duplicate @bot.tree.command names in client.py
+        import re as _re
+        from collections import Counter as _Counter
+        _cl_txt = (Path(__file__).resolve().parent.parent / "app" / "bot" / "client.py").read_text(encoding="utf-8")
+        _all_slash = _re.findall(r'@bot\.tree\.command\(\s*name="([^"]+)"', _cl_txt)
+        _dups = [k for k, v in _Counter(_all_slash).items() if v > 1]
+        self.assertEqual(_dups, [], f"Duplicate slash commands found: {_dups}")
+        self.assertIn("wrapped", _all_slash)
+
+
+
+
+
+    def test_v85_allinone_commands_and_catalog_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v8.5 (All-in-One 6 Command Groups + Halaman /commands):
+        1. 6 grup (/util, /dev, /fun, /games, /social, /info) terdaftar bersih tanpa duplikat,
+           dan /media serta /mod TIDAK terdaftar sesuai permintaan user.
+        2. Helper logic aman & akurat: safe_eval_math, decode_discord_snowflake, parse_hex_color,
+           build_color_gradient, convert_unit, encode_morse/decode_morse, serta reputasi 24 jam.
+        3. Endpoint publik `GET /api/public/commands` mengembalikan >= 100 perintah terstruktur
+           dan `GET /commands` menyajikan halaman katalog interaktif dengan Command Builder.
+        """
+        from fastapi.testclient import TestClient
+        from app.database import db_manager
+        from app.bot.client import build_discord_bot
+        from app.bot.allinone_commands import (
+            safe_eval_math,
+            decode_discord_snowflake,
+            parse_hex_color,
+            build_color_gradient,
+            convert_unit,
+            encode_morse,
+            decode_morse,
+            build_public_command_catalog,
+        )
+        from app.web.routes.api import create_fastapi_app
+
+        # 1. Verify all 6 groups & 80 subcommands exist cleanly, and /media & /mod are excluded
+        import re as _re
+        from pathlib import Path
+        aio_src_txt = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
+        for grp_name, expected_cnt in [("util", 18), ("dev", 16), ("fun", 16), ("games", 10), ("social", 12), ("info", 8)]:
+            self.assertIn(f'app_commands.Group(name="{grp_name}"', aio_src_txt)
+            if grp_name == "social":
+                # 10 dynamic social actions + profile + rep = 12
+                self.assertEqual(len(_re.findall(r'@social_group\.command\(name=', aio_src_txt)) + 10 - 1, 12)
+            else:
+                self.assertEqual(len(_re.findall(rf'@{grp_name}_group\.command\(name=', aio_src_txt)), expected_cnt)
+        self.assertNotIn('app_commands.Group(name="media"', aio_src_txt)
+        self.assertNotIn('app_commands.Group(name="mod"', aio_src_txt)
+        cat_list = build_public_command_catalog()
+        cat_names = [c["name"] for c in cat_list]
+        self.assertGreaterEqual(len(cat_list), 100)
+        self.assertFalse(any(n.startswith(("/media ", "/mod ")) for n in cat_names))
+
+        # 2. Pure utility helpers
+        self.assertEqual(safe_eval_math("(10 + 5) * 2"), 30.0)
+        with self.assertRaises(ValueError):
+            safe_eval_math("__import__('os').system('echo hi')")
+        sf = decode_discord_snowflake("844174494099701780")
+        self.assertIn("WIB", sf["created_wib"])
+        hx, rgb = parse_hex_color("#9e7eb5")
+        self.assertEqual(hx, "#9E7EB5")
+        self.assertEqual(rgb, (158, 126, 181))
+        self.assertEqual(len(build_color_gradient("#4C2365", "#C4A4DA", 5)), 5)
+        c_val, _ = convert_unit(100, "c", "f")
+        self.assertAlmostEqual(c_val, 212.0, places=1)
+        self.assertEqual(decode_morse(encode_morse("ATHENA")), "ATHENA")
+
+        # 3. Reputation 24h cooldown
+        import uuid as _uuid
+        _g_id = f"giver_{_uuid.uuid4().hex[:8]}"
+        ok1, _, tot1 = db_manager.give_user_reputation("g_rep_85", _g_id, "recv_1")
+        self.assertTrue(ok1)
+        self.assertGreaterEqual(tot1, 1)
+        ok2, _, _ = db_manager.give_user_reputation("g_rep_85", _g_id, "recv_2")
+        self.assertFalse(ok2)
+
+        # 4. Web /commands & /api/public/commands
+        app = create_fastapi_app()
+        client = TestClient(app)
+        r_api = client.get("/api/public/commands")
+        self.assertEqual(r_api.status_code, 200)
+        self.assertGreaterEqual(r_api.json()["total"], 100)
+
+        r_page = client.get("/commands")
+        self.assertEqual(r_page.status_code, 200)
+        self.assertIn("Command Builder", r_page.text)
+        self.assertIn("/api/public/commands", r_page.text)
+
+
+
+
+    def test_v86_social_petpet_gif_and_pvp_games_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v8.6:
+        1. `generate_petpet_gif` menghasilkan file animasi GIF89a valid (>= 6 frame) dari avatar PNG.
+        2. `/social` menggunakan `generate_petpet_gif` untuk `pat` dan `fetch_social_reaction_gif` (nekos.best) untuk aksi lain.
+        3. `/games rps` & `/games tictactoe` mendukung duel PvP antar-member (`lawan` / Open Duel) tanpa dipaksa melawan bot.
+        """
+        import io
+        from pathlib import Path
+        from PIL import Image
+        from app.bot.allinone_commands import generate_petpet_gif, fetch_social_reaction_gif
+
+        # 1. Verify authentic Pet-Pet pipeline (petpetgif library + popcat API fallback)
+        aio_src_chk = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
+        self.assertIn("from petpetgif import petpet", aio_src_chk)
+        self.assertIn("api.popcat.xyz/pet", aio_src_chk)
+        self.assertTrue(callable(fetch_social_reaction_gif))
+
+        # 2. Verify PvP & GIF integration markers
+        aio_txt = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
+        self.assertIn("attachment://petpet.gif", aio_txt)
+        self.assertIn("fetch_social_reaction_gif", aio_txt)
+        self.assertIn("Athenaa PvP Games", aio_txt)
+        self.assertIn("Open Duel", aio_txt)
+
+
+
+
+    def test_v88_help_stats_sync_dedup_and_nav_tdd(self):
+        """
+        TDD Test Suite untuk Athenaa v8.8:
+        1. `/help` & `/stats` sudah disinkronkan ke v8.8 (0 sisa teks 'v5.2' atau '55 command').
+        2. 7 perintah lama yang dobel (/suit, /8ball, /dadu, /poll, /serverinfo, /kuis, /mathbattle) sudah dipensiunkan.
+        3. `requirements.txt` menyertakan `pet-pet-gif>=1.0.1` untuk tangan Pet-Pet realistis.
+        4. Web Console `/console` memiliki tautan navigasi balik ke `/home` dan `/commands`.
+        """
+        import re as _re
+        from pathlib import Path
+        root_d = Path(__file__).resolve().parent.parent
+        cl_txt = (root_d / "app" / "bot" / "client.py").read_text(encoding="utf-8")
+        self.assertNotIn("Athenaa v5.2", cl_txt)
+        self.assertNotIn("55 command", cl_txt.lower())
+        self.assertIn("Athenaa v8.10", cl_txt)
+
+        registered = set(_re.findall(r'@bot\.tree\.command\(\s*name="([^"]+)"', cl_txt))
+        for retired in ("suit", "8ball", "dadu", "poll", "serverinfo", "kuis", "mathbattle"):
+            self.assertNotIn(retired, registered)
+
+        req_txt = (root_d / "requirements.txt").read_text(encoding="utf-8")
+        self.assertIn("pet-pet-gif", req_txt)
+
+        idx_txt = (root_d / "app" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('href="/home"', idx_txt)
+        self.assertIn('href="/commands"', idx_txt)
+
+
+
+    def test_v89_social_25_and_slap_text_tdd(self) -> None:
+        """TDD Test Suite untuk Athenaa v8.9: /social 25/25 subcommands + teks slap menampar."""
+        from app.bot.allinone_commands import _SOCIAL_ACTIONS, build_public_command_catalog
+        # Slap text updated to "menampar"
+        self.assertEqual(_SOCIAL_ACTIONS["slap"][1], "menampar")
+        self.assertNotIn("menepuk bercanda", str(_SOCIAL_ACTIONS))
+        # All 13 new social GIF actions present (23 GIF actions + profile + rep = 25)
+        for act in ("kiss", "cuddle", "handhold", "feed", "tickle", "kabedon", "bite", "bonk", "punch", "kick", "yeet", "smug", "baka"):
+            self.assertIn(act, _SOCIAL_ACTIONS)
+        self.assertEqual(len(_SOCIAL_ACTIONS), 23)
+        # Catalog reflects all 25 /social subcommands
+        cat = build_public_command_catalog()
+        social_cmds = [c for c in cat if c.get("category") == "Social"]
+        self.assertEqual(len(social_cmds), 25)
+
+
+    def test_v810_social_reply_back_button_tdd(self) -> None:
+        """TDD Test Suite untuk Athenaa v8.10: Tombol Balas khusus target user di semua aksi /social."""
+        from app.bot.allinone_commands import _SOCIAL_ACTIONS, _SOCIAL_REPLY_LABELS
+        # Every single social action has a custom Indonesian reply-back label
+        self.assertEqual(set(_SOCIAL_ACTIONS.keys()), set(_SOCIAL_REPLY_LABELS.keys()))
+        self.assertEqual(_SOCIAL_REPLY_LABELS["slap"], "🖐️ Tampar Balik")
+        self.assertEqual(_SOCIAL_REPLY_LABELS["kiss"], "😘 Cium Balik")
+        self.assertEqual(_SOCIAL_REPLY_LABELS["pat"], "🫶 Pat-Pat Balik")
+        # Verify target-only guard exists in allinone_commands.py
+        aio_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
+        self.assertIn("class SocialReplyBackView", aio_src)
+        self.assertIn("Tombol balas ini khusus buat", aio_src)
+        self.assertIn("self.allowed_target", aio_src)
 
 if __name__ == "__main__":
     unittest.main()

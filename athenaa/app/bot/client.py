@@ -209,7 +209,7 @@ logger = logging.getLogger("athenaa.bot")
 
 
 SLASH_COMMAND_SPECIFICATIONS: List[Dict[str, str]] = [
-    {"name": "/help", "params": "[kategori]", "category": "Utilitas", "description": "Panduan interaktif 55 command & fitur Athenaa dengan menu kategori dropdown"},
+    {"name": "/help", "params": "[kategori]", "category": "Utilitas", "description": "Panduan interaktif All-in-One & fitur Athenaa dengan menu kategori dropdown"},
     {"name": "/filter", "params": "preset", "category": "Musik", "description": "Efek DSP Studio Audio real-time (normal, bassboost, nightcore, vaporwave, 8d, lofi, karaoke, treble)"},
     {"name": "/seek", "params": "waktu", "category": "Musik", "description": "Lompat ke menit/detik tertentu pada lagu yang sedang diputar"},
     {"name": "/replay", "params": "", "category": "Musik", "description": "Putar ulang lagu aktif dari detik 00:00"},
@@ -224,9 +224,7 @@ SLASH_COMMAND_SPECIFICATIONS: List[Dict[str, str]] = [
     {"name": "/tugas_preview", "params": "", "category": "Akademik", "description": "Tampilkan preview langsung Redesign Embed Pengingat Tugas Harian & Alert Tenggat"},
     {"name": "/target_ipk", "params": "ipk_sekarang sks_ditempuh target_ipk sisa_sks", "category": "Akademik", "description": "Hitung rata-rata IP semester yang wajib dicapai untuk meraih Target IPK"},
     {"name": "/flashcard", "params": "[topik]", "category": "Akademik", "description": "Kartu belajar kilat Jaringan, Keamanan OpenPGP, Elektronika RL, & Coding (+25 EXP)"},
-    {"name": "/poll", "params": "pertanyaan opsi", "category": "Utilitas", "description": "Buat voting/polling interaktif menggunakan Discord Embed"},
     {"name": "/remindme", "params": "waktu pesan", "category": "Utilitas", "description": "Pasang pengingat personal cepat (contoh: 15m Kumpul laporan)"},
-    {"name": "/serverinfo", "params": "", "category": "Utilitas", "description": "Tampilkan statistik & informasi lengkap server Discord"},
     {"name": "/ram_clean", "params": "", "category": "Utilitas", "description": "Bersihkan cache sementara & optimalkan penggunaan RAM kontainer sekarang"},
     {"name": "/stats", "params": "", "category": "Utilitas", "description": "Panel diagnostik real-time Bot, RAM Kontainer, Latency Gateway, & DAVE E2EE"},
     {"name": "/play", "params": "query", "category": "Musik", "description": "Putar lagu dari judul/penyanyi, URL YouTube, Spotify Track/Playlist, atau Radio"},
@@ -257,12 +255,13 @@ SLASH_COMMAND_SPECIFICATIONS: List[Dict[str, str]] = [
     {"name": "/level", "params": "[member]", "category": "Leaderboard & AFK", "description": "Lihat kartu profil Level, progres EXP, dan sumber EXP (Chat & Voice)"},
     {"name": "/leaderboard", "params": "", "category": "Leaderboard & AFK", "description": "Tampilkan Top 15 Leaderboard Server (Chat, Join Voice, Speak, Listen, Stream)"},
     {"name": "/afk", "params": "[alasan]", "category": "Leaderboard & AFK", "description": "Pasang status AFK dengan alasan opsional"},
-    {"name": "/kuis", "params": "", "category": "Minigames", "description": "Mainkan kuis interaktif pilihan ganda dengan tombol A/B/C/D (+25 EXP)"},
-    {"name": "/mathbattle", "params": "", "category": "Minigames", "description": "Tantangan hitung cepat matematika dengan tombol interaktif (+20 EXP)"},
-    {"name": "/suit", "params": "pilihan (batu|gunting|kertas)", "category": "Minigames", "description": "Mainkan suit Batu-Gunting-Kertas melawan Athenaa (+15 EXP)"},
-    {"name": "/8ball", "params": "pertanyaan", "category": "Minigames", "description": "Tanyakan pertanyaan ke Kerang Ajaib Athenaa"},
-    {"name": "/dadu", "params": "[sisi]", "category": "Minigames", "description": "Lempar dadu keberuntungan (d6, d20, d100)"},
     {"name": "/invite", "params": "", "category": "Utilitas", "description": "Tampilkan tautan resmi untuk mengundang Athenaa Bot ke server Discord lain"},
+    {"name": "/util", "params": "<subcommand>", "category": "All-in-One", "description": "18 Utilitas (avatar, serverinfo, userinfo, calc, translate, qr, reminder, dll)"},
+    {"name": "/dev", "params": "<subcommand>", "category": "All-in-One", "description": "16 Developer Tools (github, npm, pypi, dns, json, regex, jwt, hash, cron, dll)"},
+    {"name": "/fun", "params": "<subcommand>", "category": "All-in-One", "description": "16 Hiburan (8ball, dadu, poll, meme, joke, quote, ship, wyr, truth, dare, dll)"},
+    {"name": "/games", "params": "<subcommand>", "category": "All-in-One", "description": "10 Minigames PvP & Multiplayer (rps, tictactoe, blackjack, trivia, typing, memory, dll)"},
+    {"name": "/social", "params": "<subcommand>", "category": "All-in-One", "description": "25 Social & Reaksi GIF (pat Pet-Pet asli, kiss, slap, cuddle, bonk, punch, yeet, rep, dll)"},
+    {"name": "/info", "params": "<subcommand>", "category": "All-in-One", "description": "8 Referensi Cepat (wiki, weather, crypto, currency, country, anime, movie, book)"},
 ]
 
 
@@ -317,13 +316,102 @@ def _format_mmss(seconds: int) -> str:
     return f"{sec // 60:02d}:{sec % 60:02d}"
 
 
-def _build_progress_bar(current: int, total: int, length: int = 14) -> str:
+def _build_progress_bar(current: int, total: int, length: int = 16, is_paused: bool = False) -> str:
+    """Progress bar modern & lebar (v8.0) dengan knob penunjuk posisi, waktu tebal, dan persentase jelas."""
     total_safe = max(1, int(total))
     curr_safe = max(0, min(int(current), total_safe))
-    filled = int(round((curr_safe / total_safe) * length))
-    bar = "▰" * filled + "▱" * max(0, length - filled)
-    pct = int(round((curr_safe / total_safe) * 100))
-    return f"`{bar}` **{pct}%**"
+    ratio = curr_safe / total_safe
+    knob_idx = min(length - 1, max(0, int(round(ratio * (length - 1)))))
+    elapsed_seg = "━" * knob_idx
+    remain_seg = "─" * max(0, (length - 1) - knob_idx)
+    pct = int(round(ratio * 100))
+    icon = "⏸️" if is_paused else "▶️"
+    return (
+        f"### {icon}  `{_format_mmss(curr_safe)}`  "
+        f"{elapsed_seg}🟣{remain_seg}  "
+        f"`{_format_mmss(total_safe)}`  •  **{pct}%**"
+    )
+
+def parse_natural_reminder(text: str, now_utc: Optional[datetime] = None) -> Optional[Tuple[datetime, str]]:
+    """
+    Parser pengingat bahasa natural Indonesia & Inggris (WIB / UTC+7 aware) untuk `@Athena ingetin ...` (v8.0).
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    low = raw.lower()
+    if not any(kw in low for kw in ("ingetin", "ingatkan", "ingatin", "remind", "pengingat")):
+        return None
+
+    base_utc = now_utc or datetime.now(timezone.utc)
+    wib_tz = timezone(timedelta(hours=7))
+    now_wib = base_utc.astimezone(wib_tz)
+
+    cleaned = re.sub(r"<@!?\d+>", "", raw).strip()
+    cleaned = re.sub(
+        r"^(?:tolong\s+)?(?:dong\s+)?(?:ingetin|ingatkan|ingatin|remind\s+me|remind|pengingat)(?:\s+(?:aku|gue|gw|saya|kita|kami))?\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    m_rel = re.search(
+        r"\b(\d{1,3})\s*(detik|dtk|sec|second|seconds|menit|mnt|min|minute|minutes|jam|hour|hours|hari|day|days)\s*(?:lagi|kemudian|dari\s+sekarang)?\b",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if m_rel:
+        val = max(1, int(m_rel.group(1)))
+        unit = m_rel.group(2).lower()
+        if unit.startswith(("detik", "dtk", "sec")):
+            delta = timedelta(seconds=min(val, 86400))
+        elif unit.startswith(("menit", "mnt", "min")):
+            delta = timedelta(minutes=min(val, 10080))
+        elif unit.startswith(("jam", "hour")):
+            delta = timedelta(hours=min(val, 720))
+        else:
+            delta = timedelta(days=min(val, 60))
+        target_utc = base_utc + delta
+        msg_body = (cleaned[: m_rel.start()] + " " + cleaned[m_rel.end() :]).strip(" ,:-.")
+        msg_body = re.sub(r"^(?:untuk|buat|tentang|soal|kalau|kalo|bahwa|to|about)\s+", "", msg_body, flags=re.IGNORECASE).strip()
+        return target_utc, (msg_body or "Pengingat dari Athenaa")
+
+    m_abs = re.search(
+        r"\b(?:(besok|lusa|hari\s+ini|nanti)\s+)?(?:jam|pukul|at)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(pagi|siang|sore|malam|am|pm)?\b",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if m_abs:
+        day_kw = (m_abs.group(1) or "").lower().strip()
+        hr = int(m_abs.group(2))
+        mn = int(m_abs.group(3) or 0)
+        mer = (m_abs.group(4) or "").lower().strip()
+
+        if mer in ("siang", "sore", "malam", "pm") and 1 <= hr <= 11:
+            if mer == "siang" and hr < 11:
+                hr += 12
+            elif mer in ("sore", "malam", "pm"):
+                hr += 12
+        elif mer == "am" and hr == 12:
+            hr = 0
+        hr = max(0, min(23, hr))
+        mn = max(0, min(59, mn))
+
+        target_wib = now_wib.replace(hour=hr, minute=mn, second=0, microsecond=0)
+        if day_kw == "besok":
+            target_wib = target_wib + timedelta(days=1)
+        elif day_kw == "lusa":
+            target_wib = target_wib + timedelta(days=2)
+        elif target_wib <= now_wib:
+            target_wib = target_wib + timedelta(days=1)
+
+        target_utc = target_wib.astimezone(timezone.utc)
+        msg_body = (cleaned[: m_abs.start()] + " " + cleaned[m_abs.end() :]).strip(" ,:-.")
+        msg_body = re.sub(r"^(?:untuk|buat|tentang|soal|kalau|kalo|bahwa|to|about)\s+", "", msg_body, flags=re.IGNORECASE).strip()
+        return target_utc, (msg_body or "Pengingat dari Athenaa")
+
+    return None
+
 
 
 def _source_badge(source_type: str) -> str:
@@ -1103,8 +1191,9 @@ def build_discord_bot(
 
         def _schedule_prefetch(self, guild_id: str) -> None:
             """
-            Mengekstrak stream_url di background untuk 1 lagu berikutnya secara tertunda (deferred 5 detik)
-            setelah buffer FFmpeg stabil, serta menyiapkan kandidat Autoplay terkait dari YouTube apabila antrean kosong.
+            Mode Murni On-Demand (v7.5): TIDAK mengunduh audio antrean di background agar multi-server
+            tetap ringan (0% beban unduhan ganda saat lagu aktif berjalan). Hanya menyiapkan metadata
+            kandidat Autoplay secara tertunda (deferred 5 detik) apabila antrean kosong.
             """
             loop = self.loop
             if not loop or not loop.is_running():
@@ -1117,29 +1206,6 @@ def build_discord_bot(
                 try:
                     await asyncio.sleep(5.0)
                     st = queue_service.get_state(guild_id)
-                    if st.is_loading_stream:
-                        await asyncio.sleep(3.0)
-
-                    candidates = list(st.queue[:1])
-                    for q_item in candidates:
-                        if not _needs_stream_extraction(q_item.stream_url):
-                            continue
-                        target_q = (
-                            q_item.source_url
-                            if q_item.source_url
-                            and ("youtube.com/watch" in q_item.source_url or "youtu.be/" in q_item.source_url)
-                            else f"ytsearch1:{q_item.title} {q_item.artist} official audio"
-                        )
-                        info = await asyncio.to_thread(extract_playable_stream_ytdlp, target_q)
-                        if info and info.get("stream_url") and not _needs_stream_extraction(str(info["stream_url"])):
-                            q_item.stream_url = str(info["stream_url"])
-                            if info.get("user_agent"):
-                                self._track_user_agents[q_item.item_id] = str(info["user_agent"])
-                            if info.get("duration_sec") and int(info["duration_sec"]) > 0 and not q_item.duration_sec:
-                                q_item.duration_sec = int(info["duration_sec"])
-                            if info.get("thumbnail_url") and not q_item.thumbnail_url:
-                                q_item.thumbnail_url = str(info["thumbnail_url"])
-
                     if (
                         st.autoplay
                         and not st.queue
@@ -1155,25 +1221,9 @@ def build_discord_bot(
                             True,
                         )
                         if auto_cands:
-                            first_auto = auto_cands[0]
-                            auto_q = (
-                                first_auto.source_url
-                                if first_auto.source_url
-                                and ("youtube.com/watch" in first_auto.source_url or "youtu.be/" in first_auto.source_url)
-                                else f"ytsearch1:{first_auto.title} {first_auto.artist} official audio"
-                            )
-                            auto_info = await asyncio.to_thread(extract_playable_stream_ytdlp, auto_q)
-                            if auto_info and auto_info.get("stream_url") and not _needs_stream_extraction(str(auto_info["stream_url"])):
-                                first_auto.stream_url = str(auto_info["stream_url"])
-                                if auto_info.get("user_agent"):
-                                    self._track_user_agents[first_auto.item_id] = str(auto_info["user_agent"])
-                                if auto_info.get("duration_sec") and int(auto_info["duration_sec"]) > 0:
-                                    first_auto.duration_sec = int(auto_info["duration_sec"])
-                                if auto_info.get("thumbnail_url"):
-                                    first_auto.thumbnail_url = str(auto_info["thumbnail_url"])
                             queue_service.set_prefetched_autoplay(guild_id, auto_cands)
-                except Exception as exc:
-                    logger.debug("Prefetch antrean guild %s selesai dengan catatan: %s", guild_id, exc)
+                except Exception:
+                    pass
 
             try:
                 self._prefetch_tasks[guild_id] = loop.create_task(_prefetch_worker())
@@ -1331,6 +1381,12 @@ def build_discord_bot(
             return gid
 
         async def on_ready(self) -> None:
+            if not getattr(self, "_user_reminder_started", False) and hasattr(self, "_user_reminder_dispatch_loop"):
+                self._user_reminder_started = True
+                try:
+                    asyncio.create_task(self._user_reminder_dispatch_loop())
+                except Exception:
+                    pass
             logger.info("Athenaa Discord Bot aktif sebagai %s (ID: %s)", self.user, getattr(self.user, "id", ""))
             for g in self.guilds:
                 gid = self._sync_discord_guild(g)
@@ -1548,7 +1604,9 @@ def build_discord_bot(
                         if is_auto
                         else f"🎶 Memutar Lagu Berikutnya: {next_item.title}"
                     )
-                    await channel.send(embed=emb, view=MusicPlayerControlView(str(guild_id)))
+                    sent_msg = await channel.send(embed=emb, view=MusicPlayerControlView(str(guild_id)))
+                    if hasattr(self, '_start_live_progress_updater'):
+                        self._start_live_progress_updater(str(guild_id), sent_msg, getattr(next_item, 'item_id', ''))
             except Exception as exc:
                 logger.debug("Gagal mengirim pengumuman lagu berikutnya di guild %s: %s", guild_id, exc)
 
@@ -1941,7 +1999,7 @@ def build_discord_bot(
                         is_local_file = False
 
                     if is_local_file:
-                        before_opts = "-thread_queue_size 512 -probesize 128k -nostdin"
+                        before_opts = "-thread_queue_size 512 -probesize 64k -analyzeduration 500000 -nostdin"
                         if seek_seconds > 0 and track.source_type != "radio":
                             before_opts = f"-ss {int(seek_seconds)} {before_opts}"
                     else:
@@ -1978,7 +2036,7 @@ def build_discord_bot(
                     af_parts.append("aresample=async=1:min_hard_comp=0.100000:first_pts=0")
                     filter_chain = ",".join(af_parts)
                     options = (
-                        f'-vn -compression_level 4 -frame_duration 20 -vbr on '
+                        f'-vn -compression_level 2 -frame_duration 20 -vbr on '
                         f'-application audio -threads 1 -bufsize 256k -filter:a "{filter_chain}"'
                     )
 
@@ -2214,12 +2272,63 @@ def build_discord_bot(
         async def on_message(self, message: discord.Message) -> None:
             if message.author.bot or not message.guild:
                 return
+
+            # v8.0: Cek jawaban Game Tebak Lagu aktif di channel ini
+            q_map = getattr(self, "_active_quiz_games", None)
+            if isinstance(q_map, dict):
+                q_active = q_map.get(str(message.channel.id))
+                if q_active and q_active.get("current_answer") and not q_active.get("winner_info"):
+                    q_t, q_a = q_active["current_answer"]
+                    checker = getattr(self, "_check_quiz_guess", None)
+                    if callable(checker) and checker(message.content or "", q_t, q_a):
+                        q_active["winner_info"] = (message.author.id, message.author.display_name)
+                        ev = q_active.get("winner_event")
+                        if ev:
+                            ev.set()
+                        return
+
+            # v8.0: Cek Natural Reminder saat bot di-mention (`@Athena ingetin ...`)
+            if self.user and self.user.mentioned_in(message):
+                parsed_rem = parse_natural_reminder(message.content or "")
+                if parsed_rem is not None:
+                    rem_utc, rem_msg = parsed_rem
+                    rem_id = db_manager.create_user_reminder(
+                        guild_id=str(message.guild.id),
+                        channel_id=str(message.channel.id),
+                        user_id=str(message.author.id),
+                        username=message.author.display_name,
+                        message=rem_msg,
+                        remind_at_iso=rem_utc.isoformat(),
+                    )
+                    wib_str = rem_utc.astimezone(timezone(timedelta(hours=7))).strftime("%d %b %Y, %H:%M WIB")
+                    try:
+                        await message.reply(
+                            embed=_make_embed(
+                                title="Pengingat Tersimpan",
+                                description=f"Siap! Aku akan mengingatkanmu pada **{wib_str}**:\n> {rem_msg}",
+                                color=0x9E7EB5,
+                                category_label=f"Natural Reminder • #{rem_id}",
+                            ),
+                            mention_author=False,
+                        )
+                    except Exception:
+                        pass
+                    return
             msg_txt = (message.content or "").strip()
             if msg_txt.lower() in ("!help", "!bantuan", "/help"):
                 await message.channel.send(
                     embed=_build_help_embed_by_category("all", str(message.guild.id)),
                     view=HelpCategoryView(str(message.guild.id)),
                 )
+                return
+            if msg_txt.lower() == "!sync":
+                perms_s = getattr(message.author, "guild_permissions", None)
+                if getattr(perms_s, "administrator", False) or str(message.author.id) == str(settings.owner_discord_id or ""):
+                    try:
+                        synced = await self.tree.sync()
+                        await message.reply(f"✅ Berhasil menyinkronkan **{len(synced)}** global slash commands ke Discord!", mention_author=False)
+                    except Exception as _se:
+                        await message.reply(f"❌ Gagal sync slash commands: `{_se}`", mention_author=False)
                 return
             if msg_txt.lower() in ("!ram", "!ram_clean"):
                 perms_r = getattr(message.author, "guild_permissions", None)
@@ -2918,17 +3027,61 @@ def build_discord_bot(
                 ]
                 queue_service.handle_host_left_voice(guild_id, str(member.id), active_members)
 
-                # Jika bot sedang ada di channel tersebut dan semua manusia sudah keluar (dan bukan mode 24/7)
+                # Smart Auto-Leave & Mode 24/7 per Server (v8.0)
                 vc: Optional[discord.VoiceClient] = member.guild.voice_client  # type: ignore
                 if vc and vc.is_connected() and vc.channel and vc.channel.id == before.channel.id:
-                    if not active_members and not st.mode_247:
-                        queue_service.control_playback(
-                            guild_id=guild_id,
-                            action="stop",
-                            actor_id=str(settings.owner_discord_id),
-                            is_admin=True,
-                        )
-                        await self.apply_web_control(guild_id, "stop")
+                    mode_247_db = False
+                    autoleave_min = 5
+                    try:
+                        with db_manager.transaction() as conn:
+                            gs_row = conn.execute(
+                                "SELECT music_247_mode, music_autoleave_minutes FROM guild_settings WHERE guild_id = ?",
+                                (guild_id,),
+                            ).fetchone()
+                        if gs_row:
+                            mode_247_db = bool(gs_row["music_247_mode"])
+                            autoleave_min = max(1, min(60, int(gs_row["music_autoleave_minutes"] or 5)))
+                    except Exception:
+                        pass
+                    if not active_members and not st.mode_247 and not mode_247_db:
+                        al_map = getattr(self, "_autoleave_tasks", None)
+                        if al_map is None:
+                            al_map = {}
+                            self._autoleave_tasks = al_map
+                        prev_al = al_map.pop(guild_id, None)
+                        if prev_al and not prev_al.done():
+                            prev_al.cancel()
+
+                        async def _delayed_autoleave(gid_al: str, delay_sec: int) -> None:
+                            try:
+                                await asyncio.sleep(delay_sec)
+                                g_obj = self.get_guild(int(gid_al)) if gid_al.isdigit() else None
+                                vc_now = g_obj.voice_client if g_obj else None
+                                if vc_now and vc_now.is_connected() and vc_now.channel:
+                                    humans = [m for m in vc_now.channel.members if not m.bot]
+                                    if not humans:
+                                        queue_service.control_playback(
+                                            guild_id=gid_al,
+                                            action="stop",
+                                            actor_id=str(settings.owner_discord_id),
+                                            is_admin=True,
+                                        )
+                                        await self.apply_web_control(gid_al, "stop")
+                            except asyncio.CancelledError:
+                                return
+                            except Exception:
+                                pass
+
+                        al_map[guild_id] = asyncio.create_task(_delayed_autoleave(guild_id, autoleave_min * 60))
+
+            if after.channel and not member.bot:
+                vc_cur = member.guild.voice_client
+                if vc_cur and vc_cur.is_connected() and vc_cur.channel and vc_cur.channel.id == after.channel.id:
+                    al_map = getattr(self, "_autoleave_tasks", None)
+                    if isinstance(al_map, dict):
+                        t_al = al_map.pop(guild_id, None)
+                        if t_al and not t_al.done():
+                            t_al.cancel()
 
             await self._notify_web(guild_id)
 
@@ -2960,7 +3113,7 @@ def build_discord_bot(
             )
 
         tr = st.current_track
-        prog = _build_progress_bar(st.position_sec, tr.duration_sec, length=16)
+        prog = _build_progress_bar(st.position_sec, tr.duration_sec, length=16, is_paused=st.is_paused)
         status_label = "PAUSED" if st.is_paused else "LIVE MONITOR"
         active_filter = getattr(st, "audio_filter", "normal") or "normal"
         emb = _make_embed(
@@ -3007,11 +3160,113 @@ def build_discord_bot(
         if tr.source_url and tr.source_url.startswith(("http://", "https://")):
             links_parts.append(f"[Buka Sumber Audio]({tr.source_url})")
         if settings.web_base_url:
-            links_parts.append(f"[Buka Web Console]({settings.web_base_url})")
+            links_parts.append(f"[Buka Web Console]({settings.web_base_url.rstrip('/')}/console)")
         if links_parts:
             emb.add_field(name="Tautan & Kontrol Web", value=" • ".join(links_parts), inline=False)
 
         return emb
+
+    _live_progress_tasks: Dict[str, asyncio.Task] = {}
+    _live_now_playing_messages: Dict[str, Any] = {}
+
+    async def _safe_delete_now_playing_message(msg: Any) -> None:
+        if msg is None or not hasattr(msg, "delete"):
+            return
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+
+    def _start_live_progress_updater(
+        guild_id: str,
+        message: Any,
+        track_item_id: str,
+        interval_sec: float = 5.0,
+    ) -> Optional[asyncio.Task]:
+        """
+        Memperbarui progress bar & waktu pada embed Discord Now Playing secara otomatis setiap 5 detik,
+        serta MENGHAPUS pesan embed lama secara otomatis begitu lagu selesai, di-skip, atau berhenti (v8.0).
+        """
+        gid_s = str(guild_id or "").strip()
+        if not gid_s or message is None or not hasattr(message, "edit"):
+            return None
+
+        old_task = _live_progress_tasks.pop(gid_s, None)
+        if old_task and not old_task.done():
+            old_task.cancel()
+
+        prev_msg = _live_now_playing_messages.get(gid_s)
+        if prev_msg is not None and prev_msg is not message:
+            prev_id = getattr(prev_msg, "id", None)
+            cur_id = getattr(message, "id", None)
+            if prev_id is None or cur_id is None or prev_id != cur_id:
+                try:
+                    asyncio.create_task(_safe_delete_now_playing_message(prev_msg))
+                except Exception:
+                    pass
+        _live_now_playing_messages[gid_s] = message
+
+        async def _updater_loop() -> None:
+            last_rendered_pos = -1
+            last_rendered_paused: Optional[bool] = None
+            max_ticks = 1440
+            should_delete_on_exit = False
+            try:
+                for _ in range(max_ticks):
+                    await asyncio.sleep(max(3.0, float(interval_sec)))
+                    st_live = queue_service.get_state(gid_s)
+                    cur_tr = st_live.current_track
+                    if not cur_tr or cur_tr.item_id != track_item_id:
+                        should_delete_on_exit = True
+                        break
+                    if not st_live.is_playing and not st_live.is_paused:
+                        should_delete_on_exit = True
+                        break
+
+                    pos_now = int(st_live.position_sec or 0)
+                    paused_now = bool(st_live.is_paused)
+                    if pos_now == last_rendered_pos and paused_now == last_rendered_paused:
+                        continue
+
+                    last_rendered_pos = pos_now
+                    last_rendered_paused = paused_now
+                    try:
+                        await message.edit(embed=_build_now_playing_embed(gid_s))
+                    except Exception as edit_exc:
+                        exc_name = type(edit_exc).__name__.lower()
+                        if "notfound" in exc_name or "forbidden" in exc_name:
+                            break
+                        await asyncio.sleep(10.0)
+            except asyncio.CancelledError:
+                return
+            finally:
+                if _live_progress_tasks.get(gid_s) is asyncio.current_task():
+                    _live_progress_tasks.pop(gid_s, None)
+                if should_delete_on_exit:
+                    if _live_now_playing_messages.get(gid_s) is message:
+                        _live_now_playing_messages.pop(gid_s, None)
+                    await _safe_delete_now_playing_message(message)
+
+        task = asyncio.create_task(_updater_loop())
+        _live_progress_tasks[gid_s] = task
+        return task
+
+    bot._start_live_progress_updater = _start_live_progress_updater  # type: ignore[attr-defined]
+
+    async def _cancel_and_delete_now_playing(guild_id: str, fallback_msg: Any = None) -> None:
+        gid_s = str(guild_id or "").strip()
+        old_t = _live_progress_tasks.pop(gid_s, None)
+        if old_t and not old_t.done():
+            old_t.cancel()
+        tracked_msg = _live_now_playing_messages.pop(gid_s, None)
+        if tracked_msg is not None:
+            await _safe_delete_now_playing_message(tracked_msg)
+        if fallback_msg is not None and fallback_msg is not tracked_msg:
+            if getattr(fallback_msg, "id", None) != getattr(tracked_msg, "id", None):
+                await _safe_delete_now_playing_message(fallback_msg)
+
+    bot._cancel_and_delete_now_playing = _cancel_and_delete_now_playing  # type: ignore[attr-defined]
+
 
     class MusicPlayerControlView(discord.ui.View):
         def __init__(self, guild_id: str):
@@ -3066,6 +3321,7 @@ def build_discord_bot(
             if not st.current_track and not st.queue:
                 await interaction.response.send_message("📭 Antrean musik sedang kosong.", ephemeral=True)
                 return
+            await interaction.response.defer()
             queue_service.control_playback(
                 guild_id=self.guild_id,
                 action="skip",
@@ -3073,12 +3329,30 @@ def build_discord_bot(
                 is_admin=True,
             )
             await bot.apply_web_control(self.guild_id, "skip")
-            await interaction.response.edit_message(
-                embed=_build_now_playing_embed(self.guild_id),
-                view=self,
-            )
+            st_after = queue_service.get_state(self.guild_id)
+            if st_after.current_track:
+                try:
+                    if interaction.message:
+                        await interaction.message.edit(
+                            embed=_build_now_playing_embed(self.guild_id),
+                            view=self,
+                        )
+                        _start_live_progress_updater(
+                            self.guild_id,
+                            interaction.message,
+                            st_after.current_track.item_id,
+                        )
+                except Exception:
+                    pass
+            else:
+                await _cancel_and_delete_now_playing(self.guild_id, interaction.message)
+                try:
+                    await interaction.followup.send("⏭️ Lagu dilewati — antrean musik kini selesai.", ephemeral=True)
+                except Exception:
+                    pass
 
         async def _on_stop(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
             queue_service.control_playback(
                 guild_id=self.guild_id,
                 action="stop",
@@ -3086,13 +3360,14 @@ def build_discord_bot(
                 is_admin=True,
             )
             await bot.apply_web_control(self.guild_id, "stop")
-            stop_emb = _make_embed(
-                title="⏹️ Pemutaran Dihentikan",
-                description=f"Pemutaran dihentikan dan antrean dibersihkan oleh **{interaction.user.display_name}**.",
-                color=0xEF4444,
-                category_label="Athenaa Music Controller",
-            )
-            await interaction.response.edit_message(embed=stop_emb, view=self)
+            await _cancel_and_delete_now_playing(self.guild_id, interaction.message)
+            try:
+                await interaction.followup.send(
+                    f"⏹️ Pemutaran dihentikan dan antrean dibersihkan oleh **{interaction.user.display_name}**.",
+                    ephemeral=True,
+                )
+            except Exception:
+                pass
 
         async def _on_loop(self, interaction: discord.Interaction) -> None:
             st = queue_service.get_state(self.guild_id)
@@ -3395,7 +3670,8 @@ def build_discord_bot(
         if started or should_play_now:
             asyncio.create_task(bot.start_or_sync_voice_playback(guild_id, uid))
             emb = _build_now_playing_embed(guild_id)
-            await interaction.followup.send(embed=emb, view=MusicPlayerControlView(guild_id))
+            sent_play_msg = await interaction.followup.send(embed=emb, view=MusicPlayerControlView(guild_id), wait=True)
+            _start_live_progress_updater(guild_id, sent_play_msg, item.item_id)
         else:
             asyncio.create_task(bot._notify_web(guild_id))
             emb = _make_embed(
@@ -3489,6 +3765,11 @@ def build_discord_bot(
             await interaction.response.send_message(embed=emb)
             return
         await interaction.response.send_message(embed=emb, view=MusicPlayerControlView(guild_id))
+        try:
+            orig_np_msg = await interaction.original_response()
+            _start_live_progress_updater(guild_id, orig_np_msg, st.current_track.item_id)
+        except Exception:
+            pass
 
     @bot.tree.command(name="queue", description="Tampilkan daftar antrean lagu aktif pada server ini")
     async def cmd_queue(interaction: discord.Interaction, page: int = 1) -> None:
@@ -4138,7 +4419,7 @@ def build_discord_bot(
                     f"🔗 **Sumber Konfigurasi:** `{str(res.get('source_used', 'Waskita .env')).replace('Moodle', 'Waskita')}`"
                 ),
                 color=0x38BDF8,
-                category_label="Waskita iCal & Credentials Sync • Redesign v5.2",
+                category_label="Waskita iCal & Credentials Sync • Athenaa v8.10",
             )
             active_tasks = academy_service.get_active_tasks_for_daily_reminder(guild_id)
             if active_tasks:
@@ -4410,7 +4691,7 @@ def build_discord_bot(
     # =========================================================================
     # Fun & Interactive Minigames Slash Commands (/kuis, /mathbattle, /suit, /8ball, /dadu)
     # =========================================================================
-    @bot.tree.command(name="kuis", description="Mainkan kuis trivia interaktif untuk mahasiswa & pelajar (+25 EXP)")
+    # [v8.8] Replaced by All-in-One Group subcommand (legacy /kuis retired)
     async def cmd_kuis(interaction: discord.Interaction) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
         q = random.choice(TRIVIA_QUESTIONS)
@@ -4424,7 +4705,7 @@ def build_discord_bot(
         view = TriviaQuizView(q, guild_id)
         await interaction.response.send_message(embed=emb, view=view)
 
-    @bot.tree.command(name="mathbattle", description="Tantangan hitung cepat matematika dengan hadiah +20 EXP")
+    # [v8.8] Replaced by All-in-One Group subcommand (legacy /mathbattle retired)
     async def cmd_mathbattle(interaction: discord.Interaction) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
         a = random.randint(12, 48)
@@ -4461,7 +4742,7 @@ def build_discord_bot(
         view = MathBattleView(expr, ans, options, guild_id)
         await interaction.response.send_message(embed=emb, view=view)
 
-    @bot.tree.command(name="suit", description="Mainkan Batu-Gunting-Kertas melawan Athenaa (+15 EXP jika menang)")
+    # [v8.8] Replaced by All-in-One Group subcommand (legacy /suit retired)
     @app_commands.describe(pilihan="Pilih Batu, Gunting, atau Kertas")
     @app_commands.choices(pilihan=[
         app_commands.Choice(name="🪨 Batu", value="batu"),
@@ -4515,7 +4796,7 @@ def build_discord_bot(
         emb.add_field(name="Athenaa Bot", value=valid[bot_pick], inline=True)
         await interaction.response.send_message(embed=emb)
 
-    @bot.tree.command(name="8ball", description="Tanyakan pertanyaan ke Kerang Ajaib Athenaa")
+    # [v8.8] Replaced by All-in-One Group subcommand (legacy /8ball retired)
     async def cmd_8ball(interaction: discord.Interaction, pertanyaan: str) -> None:
         answers = [
             "✨ Pasti berhasil! Gas terus tanpa ragu.",
@@ -4534,7 +4815,7 @@ def build_discord_bot(
         )
         await interaction.response.send_message(embed=emb)
 
-    @bot.tree.command(name="dadu", description="Lempar dadu keberuntungan (default 6 sisi, mendukung d20 / d100)")
+    # [v8.8] Replaced by All-in-One Group subcommand (legacy /dadu retired)
     async def cmd_dadu(interaction: discord.Interaction, sisi: int = 6) -> None:
         max_sides = max(2, min(1000, sisi))
         rolled = random.randint(1, max_sides)
@@ -4595,134 +4876,122 @@ def build_discord_bot(
 
 
     # =========================================================================
-    # Interactive /help Command, RAM Optimizer & 19 New Features (Athenaa v5.2)
+    # Interactive /help Command, RAM Optimizer & 19 New Features (Athenaa v8.10)
     # =========================================================================
     def _build_help_embed_by_category(cat_key: str, guild_id: str) -> discord.Embed:
         st = queue_service.get_state(guild_id)
-        web_url = settings.web_base_url or "https://bot.athenaa.my.id"
+        web_base = (settings.web_base_url or "https://bot.athenaa.my.id").rstrip("/")
         ram_mb = get_process_ram_mb()
         cat = (cat_key or "all").lower().strip()
 
         if cat == "music":
             emb = discord.Embed(
-                title="🎵 Panduan Command Musik, Voice & Studio DSP Effects",
+                title="🎵 Musik, Voice, DSP & Server Wrapped",
                 description=(
-                    f"Kontrol penuh pemutaran **YouTube Music** & **Spotify** di Discord Voice maupun lewat **[Web Remote Control]({web_url})**:\n\n"
-                    "> 🎧 **`/play <judul / link>`** — Putar lagu dari YouTube Music (toleransi typo), Link YouTube (1 lagu presisi), atau Link Playlist\n"
-                    "> 🔍 **`/search <kata kunci>`** — Cari hingga 25 lagu dari katalog YouTube Music & pilih langsung\n"
-                    "> 🎛️ **`/nowplaying`** — Panel interaktif lagu aktif beserta tombol Pause, Skip, Loop & Autoplay\n"
-                    "> 📜 **`/queue [hal]`** • **`/remove <no>`** • **`/move <dari> <ke>`** • **`/skipto <no>`** • **`/clear`** — Kelola antrean lengkap\n"
-                    "> ⏭️ **`/skip`** • **`/pause`** • **`/resume`** • **`/replay`** • **`/previous`** • **`/stop`** • **`/leave`** — Kontrol pemutaran\n"
-                    "> 🔊 **`/volume <1-100>`** • **`/loop <off|one|queue>`** • **`/shuffle`** — Atur suara & urutan antrean\n"
-                    "> ✨ **`/autoplay <True|False>`** — **AI Smart Trending Autoplay** *(Default: OFF)*\n"
-                    "> 🌙 **`/247 <True|False>`** — Pertahankan bot di Voice Channel 24/7 *(Default: OFF)*\n"
-                    "> 🎚️ **`/filter <preset>`** — Efek studio real-time (`normal`, `bassboost`, `nightcore`, `vaporwave`, `8d`, `lofi`, `karaoke`, `treble`)\n"
-                    "> ⏩ **`/seek <waktu>`** — Lompat ke detik/menit lagu (contoh: `/seek 01:30` atau `/seek 90`)\n"
-                    "> 🕘 **`/history`** — Lihat 10 riwayat lagu terakhir yang diputar di server ini\n"
-                    "> 📩 **`/grab`** — Simpan & kirim kartu lagu yang sedang diputar beserta link ke DM kamu\n"
-                    "> ⏰ **`/sleeptimer <menit>`** — Timer tidur otomatis (`15`, `30`, `60`, `90` menit) untuk stop & keluar voice otomatis\n"
-                    "> 🌧️ **`/ambience <tema>`** — Suara fokus belajar/coding (`rain`, `cafe`, `lofi`, `night_coding`, `piano`)\n"
-                    "> 🎤 **`/lyrics [judul]`** — Lirik lagu real-time terintegrasi LRCLIB"
-                ),
-                color=discord.Color(0xDC95FF),
-                timestamp=datetime.now(timezone.utc),
-            )
-            emb.set_author(name="✦ Athenaa Help Center v5.2 • Kategori Musik & Studio Audio")
-            emb.set_footer(text=f"Filter: {getattr(st, 'audio_filter', 'normal').upper()} • Autoplay: {'ON' if st.autoplay else 'OFF'} • RAM: {ram_mb} MB")
-            return emb
-
-        if cat == "academic":
-            emb = discord.Embed(
-                title="🎓 Panduan Akademik, Waskita LMS & Produktivitas Kampus",
-                description=(
-                    "Fitur otomatis untuk memantau tugas kuliah, pengingat tenggat **00:01 WIB**, dan utilitas mahasiswa:\n\n"
-                    "> 📋 **`/tugas`** atau **`/tugas_list`** — Tampilkan kartu terstruktur (Redesign v5.2) seluruh tugas kuliah aktif & hitung mundur\n"
-                    "> 🔔 **`/tugas_preview`** — Tampilkan preview langsung **Redesign Embed Harian (00:01 WIB)** & **Alert Tenggat (H-3d / H-1h)**\n"
-                    "> ➕ **`/tugas_add`** — Tambah tugas baru secara manual beserta tenggat & lampiran file modul\n"
-                    "> ✅ **`/tugas_done <id_tugas>`** — Tandai tugas selesai dikumpulkan\n"
-                    "> 🗑️ **`/tugas_hapus <id_tugas>`** — Hapus tugas dari daftar server\n"
-                    "> 🔄 **`/sync_waskita [ical_url]`** — Sinkronisasi instan kalender tugas Waskita/Moodle (`.ics`) & preview tugas\n"
-                    "> 🍅 **`/pomodoro <fokus> <istirahat>`** — Timer fokus belajar Pomodoro di Discord (`+30 EXP`)\n"
-                    "> 📊 **`/ipk <sks:nilai>`** — Kalkulator simulasi IP/IPK semester (contoh: `3:A, 4:AB, 3:B+`)\n"
-                    "> 🎯 **`/target_ipk`** — Hitung rata-rata IP semester yang wajib dicapai di sisa SKS demi meraih Target IPK / Cumlaude\n"
-                    "> 🃏 **`/flashcard [topik]`** — Kuis kilat konsep Jaringan (Cisco/OSI), Keamanan (OpenPGP), Elektronika RL & Coding (`+25 EXP`)\n"
-                    "> 👥 **`/kelompok <jumlah> [daftar_nama]`** — Pengacak kelompok tugas otomatis dari daftar nama atau anggota Voice"
-                ),
-                color=discord.Color(0x38BDF8),
-                timestamp=datetime.now(timezone.utc),
-            )
-            emb.set_author(name="✦ Athenaa Help Center v5.2 • Kategori Akademik & Waskita")
-            emb.set_footer(text="Auto-Sync Waskita berjalan setiap 1 Jam • Pengingat harian dikirim pukul 00:01 WIB")
-            return emb
-
-        if cat == "community":
-            emb = discord.Embed(
-                title="🏆 Panduan Utilitas Server, Optimasi RAM, Leveling & Minigames",
-                description=(
-                    "Fitur diagnostik sistem, penghematan RAM kontainer, keaktifan komunitas, dan hiburan interaktif:\n\n"
-                    "> 📡 **`/stats`** — Diagnostik real-time Bot, Penggunaan RAM (`MB`), Latency Gateway, Status DAVE E2EE & Waskita\n"
-                    "> 🧹 **`/ram_clean`** — Bersihkan cache audio `/tmp`, jalankan Garbage Collector + `malloc_trim(0)`, & bebaskan RAM\n"
-                    "> 📊 **`/poll <pertanyaan> <opsi>`** — Buat voting/polling interaktif dengan Embed & reaksi angka otomatis\n"
-                    "> ⏰ **`/remindme <waktu> <pesan>`** — Pasang pengingat cepat personal (contoh: `/remindme 15m Kumpul laporan`)\n"
-                    "> 🏰 **`/serverinfo`** — Kartu statistik & informasi lengkap server Discord\n"
-                    "> 🪪 **`/level [member]`** & **`/leaderboard`** — Kartu profil Level EXP & Top 15 member teraktif\n"
-                    "> 💤 **`/afk [alasan]`** — Pasang status AFK otomatis saat kamu di-mention\n"
-                    "> 🧠 **`/kuis`** (`+25 EXP`) • **`/mathbattle`** (`+20 EXP`) • **`/suit`** (`+15 EXP`)\n"
-                    "> 🎱 **`/8ball <pertanyaan>`** • **`/dadu [sisi]`** • **`/invite`**"
+                    f"Audio diunduh penuh lewat **Fast Chunked Local Engine** tanpa patah-patah. Kontrol langsung dari **[Web Console]({web_base}/console)**:\n\n"
+                    "> 🎧 **`/play <judul / link>`** • **`/search`** • **`/nowplaying`** *(progress bar live + auto-hapus)*\n"
+                    "> 📜 **`/queue`** • **`/remove`** • **`/move`** • **`/skipto`** • **`/clear`** • **`/shuffle`**\n"
+                    "> ⏭️ **`/skip`** • **`/pause`** • **`/resume`** • **`/replay`** • **`/previous`** • **`/stop`** • **`/leave`**\n"
+                    "> 🎚️ **`/filter`** *(Bassboost/Nightcore/8D/Lo-Fi/Karaoke)* • **`/volume`** • **`/loop`** • **`/seek`**\n"
+                    "> ✨ **`/autoplay`** • **`/247`** • **`/sleeptimer`** • **`/lyrics`** • **`/grab`** • **`/history`**\n"
+                    "> 🏆 **`/wrapped`** *(Server Music Wrapped)* • **`/tebaklagu`** *(Voice Quiz +35 EXP)*"
                 ),
                 color=discord.Color(0x9E7EB5),
                 timestamp=datetime.now(timezone.utc),
             )
-            emb.set_author(name="✦ Athenaa Help Center v5.2 • Kategori Utilitas, RAM & Komunitas")
-            emb.set_footer(text=f"RAM Kontainer Aktif: {ram_mb} MB (Low-Memory Mode Aktif)")
+            emb.set_author(name="✦ Athenaa Help Center v8.10 • Musik & Voice")
+            emb.set_footer(text=f"Filter: {getattr(st, 'audio_filter', 'normal').upper()} • Autoplay: {'ON' if st.autoplay else 'OFF'} • RAM: {ram_mb} MB")
+            return emb
+
+        if cat == "allinone":
+            emb = discord.Embed(
+                title="⚡ All-in-One Suite (6 Grup • 93 Subcommand)",
+                description=(
+                    f"Lihat daftar lengkap beserta **Command Builder** di **[Katalog /commands]({web_base}/commands)**:\n\n"
+                    "> 🛠️ **`/util`** *(18)* — `avatar`, `banner`, `userinfo`, `serverinfo`, `emoji`, `id`, `color`, `gradient`, `qr`, `unshorten`, `timestamp`, `weather`, `convert`\n"
+                    "> 💻 **`/dev`** *(16)* — `base64`, `hex`, `binary`, `morse`, `hash`, `uuid`, `json`, `urlencode`, `regex`, `calc`, `password`, `wordcount`, `case`, `httpstatus`\n"
+                    "> 🎉 **`/fun`** *(16)* — `choose`, `8ball`, `coinflip`, `roll`, `ship`, `rate`, `poll`, `truth`, `dare`, `wouldyourather`, `fact`, `quote`, `joke`, `roast`, `compliment`, `say`\n"
+                    "> ⚔️ **`/games`** *(10 PvP + EXP)* — `rps`, `tictactoe`, `blackjack`, `trivia`, `guess`, `scramble`, `math`, `hangman`, `typing`, `memory`\n"
+                    "> 💜 **`/social`** *(25 GIF & Rep)* — `pat` *(Pet-Pet!)*, `kiss`, `cuddle`, `handhold`, `feed`, `tickle`, `kabedon`, `slap`, `bite`, `bonk`, `punch`, `kick`, `yeet`, `hug`, `poke`, `smug`, `baka`, `profile`, `rep`, dll\n"
+                    "> 🌐 **`/info`** *(8 Live)* — `wiki`, `define`, `translate`, `github`, `npm`, `pypi`, `anime`, `crypto`"
+                ),
+                color=discord.Color(0xC4A4DA),
+                timestamp=datetime.now(timezone.utc),
+            )
+            emb.set_author(name="✦ Athenaa Help Center v8.10 • All-in-One Suite")
+            emb.set_footer(text="Semua minigame mendukung duel PvP / balapan antar-member + bonus EXP RPG")
+            return emb
+
+        if cat == "academic":
+            emb = discord.Embed(
+                title="🎓 Akademik, Waskita LMS & Natural Reminder",
+                description=(
+                    "Pantau tugas kuliah otomatis pukul **00:01 WIB** & simpan pengingat santai lewat `@Athena`:\n\n"
+                    "> ⏰ **`@Athena ingetin <waktu> <pesan>`** — Pengingat bahasa natural (mis. *10 menit lagi* / *besok jam 8 pagi*)\n"
+                    "> 📋 **`/reminders`** • **`/remindme`** — Kelola pengingat pribadimu\n"
+                    "> 📚 **`/tugas`** • **`/tugas_add`** • **`/tugas_done`** • **`/tugas_hapus`** • **`/sync_waskita`**\n"
+                    "> 🍅 **`/pomodoro`** (`+30 EXP`) • **`/ipk`** • **`/target_ipk`** • **`/flashcard`** • **`/kelompok`**"
+                ),
+                color=discord.Color(0x9E7EB5),
+                timestamp=datetime.now(timezone.utc),
+            )
+            emb.set_author(name="✦ Athenaa Help Center v8.10 • Akademik & AI")
+            emb.set_footer(text="Auto-Sync Waskita setiap 1 jam • Pengingat harian pukul 00:01 WIB")
+            return emb
+
+        if cat == "community":
+            emb = discord.Embed(
+                title="🏆 Leveling RPG, Diagnostik & Optimasi RAM",
+                description=(
+                    "Pantau kesehatan server, keaktifan member, dan kelola bot secara real-time:\n\n"
+                    "> 📡 **`/stats`** — Diagnostik real-time Bot, RAM Kontainer, Latency & Audio Engine\n"
+                    "> 🧹 **`/ram_clean`** — Bersihkan cache & optimalkan penggunaan RAM kontainer\n"
+                    "> 🪪 **`/level`** • **`/leaderboard`** • **`/social profile`** • **`/social rep`** — Progres EXP & Reputasi\n"
+                    "> 💤 **`/afk`** — Status AFK otomatis saat disebut member lain\n"
+                    "> 🤖 **`/ai_model`** • **`/clear_memory`** • **`/invite`** • **`!sync`** *(Admin)*"
+                ),
+                color=discord.Color(0x7F5D99),
+                timestamp=datetime.now(timezone.utc),
+            )
+            emb.set_author(name="✦ Athenaa Help Center v8.10 • Sistem & Komunitas")
+            emb.set_footer(text=f"RAM Kontainer Aktif: {ram_mb} MB")
             return emb
 
         emb = discord.Embed(
-            title="✨ Pusat Bantuan & Direktori 55 Command Athenaa v5.2",
+            title="✨ Pusat Bantuan & Direktori All-in-One Athenaa v8.10",
             description=(
-                f"Selamat datang di **Athenaa v5.2**! Gunakan menu dropdown di bawah untuk melihat detail setiap kategori, "
-                f"atau buka **[Web Remote Control ({web_url})]({web_url})** saat kamu berada di Voice Channel.\n"
+                f"Selamat datang di **Athenaa v8.10**! Pilih kategori di menu dropdown bawah, buka "
+                f"**[Web Console]({web_base}/console)**, atau jelajahi **[Katalog /commands]({web_base}/commands)**."
             ),
-            color=discord.Color(0xDC95FF),
+            color=discord.Color(0x9E7EB5),
             timestamp=datetime.now(timezone.utc),
         )
-        emb.set_author(name="✦ Athenaa All-in-One Music, Academic & Community Bot")
+        emb.set_author(name="✦ Athenaa All-in-One Music, PvP Games, Social & AI Bot")
         emb.add_field(
-            name="🎵 1. Musik, Voice & Studio DSP Effects (27 Commands)",
+            name="🎵 1. Musik, DSP, Wrapped & Voice Quiz",
             value=(
-                "> `/play` • `/search` • `/nowplaying` • `/queue` • `/remove` • `/move` • `/skipto` • `/clear`\n"
-                "> `/skip` • `/pause` • `/resume` • `/replay` • `/previous` • `/stop` • `/leave`\n"
-                "> `/volume` • `/loop` • `/shuffle` • `/autoplay` *(AI Smart Trending)* • `/247`\n"
-                "> `/filter` *(Bassboost/Nightcore/8D/Lo-Fi/Treble)* • `/seek` • `/history` • `/grab` • `/sleeptimer` • `/ambience` • `/lyrics`"
+                "> `/play` • `/search` • `/nowplaying` • `/queue` • `/skip` • `/pause` • `/stop`\n"
+                "> `/filter` • `/lyrics` • `/wrapped` • `/tebaklagu` • `/247` • `/autoplay` • `/sleeptimer`"
             ),
             inline=False,
         )
         emb.add_field(
-            name="🎓 2. Akademik, Waskita LMS & Produktivitas Kampus (13 Commands)",
+            name="⚡ 2. All-in-One Groups (93 Subcommand)",
             value=(
-                "> `/tugas` • `/tugas_list` • `/tugas_preview` *(Preview Redesign Embed)* • `/tugas_add` • `/tugas_done` • `/tugas_hapus`\n"
-                "> `/sync_waskita` • `/sync_moodle` • `/pomodoro` • `/ipk` • `/target_ipk` • `/flashcard` • `/kelompok`"
+                "> `/util` *(18)* • `/dev` *(16)* • `/fun` *(16)*\n"
+                "> `/games` *(10 PvP + EXP)* • `/social` *(25 GIF & Pet-Pet)* • `/info` *(8 Live API)*"
             ),
             inline=False,
         )
         emb.add_field(
-            name="🏆 3. Utilitas Server, Optimasi RAM, Leveling & Minigames (15 Commands)",
+            name="🎓 3. AI @Athena, Reminder, Akademik & RPG",
             value=(
-                "> `/help` • `/stats` • `/ram_clean` *(Optimasi RAM)* • `/poll` • `/remindme` • `/serverinfo` • `/invite`\n"
-                "> `/level` • `/leaderboard` • `/afk` • `/kuis` • `/mathbattle` • `/suit` • `/8ball` • `/dadu`"
+                "> `@Athena ingetin ...` • `/reminders` • `/tugas` • `/pomodoro` • `/ipk` • `/flashcard`\n"
+                "> `/level` • `/leaderboard` • `/afk` • `/stats` • `/ram_clean` • `/invite`"
             ),
             inline=False,
         )
-        emb.add_field(
-            name="🔒 Aturan Cerdas Web Remote Control, Direct YouTube & RAM Optimizer",
-            value=(
-                f"> • **Isolasi Per-Server:** Setiap server memiliki antrean & sesi voice terpisah.\n"
-                f"> • **Direct YouTube Link:** Tempel link video YouTube untuk memutar tepat 1 lagu dari link tersebut.\n"
-                f"> • **RAM Kontainer Saat Ini:** `{ram_mb} MB` *(Gunakan `/ram_clean` atau tombol di bawah kapan saja)*."
-            ),
-            inline=False,
-        )
-        emb.set_footer(text="Pilih kategori pada menu dropdown atau klik tombol aksi cepat di bawah")
+        emb.set_footer(text=f"Athenaa v8.10 • RAM: {ram_mb} MB • Pilih kategori di dropdown bawah")
         return emb
 
     class HelpCategorySelect(discord.ui.Select):
@@ -4730,28 +4999,34 @@ def build_discord_bot(
             self.guild_id = guild_id
             options = [
                 discord.SelectOption(
-                    label="Ringkasan Semua Command (55 Fitur)",
+                    label="Ringkasan Semua Fitur (v8.10)",
                     value="all",
                     emoji="✨",
-                    description="Tampilkan direktori lengkap semua fitur Athenaa v5.2",
+                    description="Direktori ringkas seluruh fitur All-in-One Athenaa v8.10",
                 ),
                 discord.SelectOption(
-                    label="Musik, Voice & Studio Audio Effects",
+                    label="Musik, Voice, DSP & Wrapped",
                     value="music",
                     emoji="🎵",
-                    description="Play, Filter (Bassboost/Nightcore/8D), Seek, Replay, Grab DM, SleepTimer",
+                    description="Play lokal anti-lag, DSP Filter, Lyrics, /wrapped, /tebaklagu",
                 ),
                 discord.SelectOption(
-                    label="Akademik, Waskita LMS & Produktivitas",
+                    label="All-in-One (/util, /dev, /fun, /games, /social, /info)",
+                    value="allinone",
+                    emoji="⚡",
+                    description="93 subcommand utilitas, coding, PvP games, 25 Social GIF & info",
+                ),
+                discord.SelectOption(
+                    label="Akademik, Waskita & Natural Reminder",
                     value="academic",
                     emoji="🎓",
-                    description="Redesign Reminder Tugas, Target IPK, Flashcard, Sync Waskita, Pomodoro",
+                    description="@Athena ingetin, Tugas Waskita, Pomodoro, IPK & Flashcard",
                 ),
                 discord.SelectOption(
-                    label="Utilitas, Optimasi RAM, Leveling & Minigames",
+                    label="Sistem, RAM Optimizer & Komunitas",
                     value="community",
                     emoji="🏆",
-                    description="Stats, RAM Clean, Poll, RemindMe, ServerInfo, Level & Kuis",
+                    description="Stats, RAM Clean, Level EXP, Reputasi & AFK",
                 ),
             ]
             super().__init__(
@@ -4773,12 +5048,19 @@ def build_discord_bot(
             super().__init__(timeout=300)
             self.guild_id = guild_id
             self.add_item(HelpCategorySelect(guild_id))
-            web_url = settings.web_base_url or "https://bot.athenaa.my.id"
+            web_base = (settings.web_base_url or "https://bot.athenaa.my.id").rstrip("/")
             self.add_item(
                 discord.ui.Button(
-                    label="🌐 Web Remote Control",
+                    label="🌐 Web Console",
                     style=discord.ButtonStyle.link,
-                    url=web_url,
+                    url=f"{web_base}/console",
+                )
+            )
+            self.add_item(
+                discord.ui.Button(
+                    label="📚 Katalog /commands",
+                    style=discord.ButtonStyle.link,
+                    url=f"{web_base}/commands",
                 )
             )
 
@@ -4832,6 +5114,7 @@ def build_discord_bot(
         app_commands.Choice(name="✨ Ringkasan Semua Fitur", value="all"),
         app_commands.Choice(name="🎵 Musik, Voice & Studio Audio", value="music"),
         app_commands.Choice(name="🎓 Akademik & Waskita LMS", value="academic"),
+        app_commands.Choice(name="⚡ All-in-One (6 Grup • 93 Subcommand)", value="allinone"),
         app_commands.Choice(name="🏆 Utilitas, RAM & Komunitas", value="community"),
     ])
     async def cmd_help(interaction: discord.Interaction, kategori: Optional[str] = "all") -> None:
@@ -5377,7 +5660,7 @@ def build_discord_bot(
         )
         await interaction.response.send_message(embed=emb)
 
-    @bot.tree.command(name="poll", description="Buat voting/polling interaktif menggunakan Discord Embed")
+    # [v8.8] Replaced by All-in-One Group subcommand (legacy /poll retired)
     @app_commands.describe(pertanyaan="Pertanyaan topik voting", opsi="Pisahkan pilihan dengan tanda koma (maks 5 opsi)")
     async def cmd_poll(interaction: discord.Interaction, pertanyaan: str, opsi: str) -> None:
         choices = [o.strip() for o in (opsi or "").split(",") if o.strip()][:5]
@@ -5444,7 +5727,7 @@ def build_discord_bot(
 
         asyncio.create_task(_remind_later())
 
-    @bot.tree.command(name="serverinfo", description="Tampilkan informasi dan statistik lengkap server Discord ini")
+    # [v8.8] Replaced by All-in-One Group subcommand (legacy /serverinfo retired)
     async def cmd_serverinfo(interaction: discord.Interaction) -> None:
         g = interaction.guild
         guild_id = str(interaction.guild_id or settings.main_guild_id)
@@ -5495,23 +5778,25 @@ def build_discord_bot(
         ram_mb = get_process_ram_mb()
         tasks_active = len(academy_service.list_tasks(guild_id, include_completed=False))
         vc_status = f"Terhubung di `{st.voice_channel_name}`" if st.is_playing or st.is_paused else "Standby / Siap"
+        web_base = (settings.web_base_url or "https://bot.athenaa.my.id").rstrip("/")
         emb = discord.Embed(
-            title="📡 Panel Diagnostik & Status Sistem Athenaa v5.2",
+            title="📡 Panel Diagnostik & Status Sistem Athenaa v8.10",
             description=(
                 f"> 🟢 **Gateway Latency:** `{ping_ms} ms`\n"
                 f"> 🧠 **Penggunaan RAM Kontainer:** `{ram_mb} MB` *(Low-Memory Mode: `ON`)*\n"
+                f"> ⚡ **Audio Engine:** `Fast Chunked Local (On-Demand Dual-Lane)`\n"
                 f"> 🔐 **Voice DAVE E2EE:** `Aktif (davey >=0.1.6,<0.2.0 • libopus • PyNaCl)`\n"
                 f"> 🔊 **Status Voice Server:** {vc_status}\n"
                 f"> 🎚️ **Filter DSP Audio:** `{getattr(st, 'audio_filter', 'normal').upper()}`\n"
                 f"> ✨ **AI Smart Autoplay:** `{'ON' if st.autoplay else 'OFF'}` *(Engine: `{settings.ai_autoplay_model}`)* • **Mode 24/7:** `{'ON' if st.mode_247 else 'OFF'}`\n"
                 f"> 🎓 **Tugas Waskita Aktif:** `{tasks_active} Tugas` *(Auto-Sync 1 Jam & Reminder 00:01 WIB)*\n"
-                f"> 🌐 **Web Remote Control:** [{settings.web_base_url}]({settings.web_base_url})"
+                f"> 🌐 **Tautan Web:** [Web Console]({web_base}/console) • [Katalog /commands]({web_base}/commands) • [Beranda]({web_base}/home)"
             ),
-            color=discord.Color(0x38BDF8),
+            color=discord.Color(0x9E7EB5),
             timestamp=datetime.now(timezone.utc),
         )
         emb.set_author(name="✦ Athenaa System Telemetry & RAM Monitor")
-        emb.set_footer(text=f"Server ID: {guild_id} • Ketik /help untuk melihat 55 command lengkap")
+        emb.set_footer(text=f"Server ID: {guild_id} • Athenaa v8.10 All-in-One • Ketik /help atau buka /commands")
         await interaction.response.send_message(embed=emb)
 
     @bot.tree.command(name="ai_model", description="Lihat atau ganti model Gemini API Free Tier untuk AI Smart Trending Autoplay")
@@ -5565,5 +5850,310 @@ def build_discord_bot(
                 category_label="Athenaa Per-Channel Memory",
             )
         )
+
+    # =========================================================================
+    # Athenaa v8.0: /stats, /tebaklagu (Voice Quiz + RPG EXP), /reminders & Dispatcher
+    # =========================================================================
+    _active_quiz_games: Dict[str, Dict[str, Any]] = {}
+    bot._active_quiz_games = _active_quiz_games  # type: ignore[attr-defined]
+
+    _QUIZ_TRACK_POOL: List[Tuple[str, str]] = [
+        ("Multo", "Cup of Joe"),
+        ("Cincin", "Hindia"),
+        ("Evaluasi", "Hindia"),
+        ("Secukupnya", "Hindia"),
+        ("Komang", "Raim Laode"),
+        ("Sial", "Mahalini"),
+        ("Monolog", "Pamungkas"),
+        ("To the Bone", "Pamungkas"),
+        ("Bertaut", "Nadin Amizah"),
+        ("Sorai", "Nadin Amizah"),
+        ("Birds of a Feather", "Billie Eilish"),
+        ("Die With A Smile", "Lady Gaga Bruno Mars"),
+        ("APT", "ROSE Bruno Mars"),
+        ("Cruel Summer", "Taylor Swift"),
+        ("vampire", "Olivia Rodrigo"),
+        ("drivers license", "Olivia Rodrigo"),
+        ("Blinding Lights", "The Weeknd"),
+        ("As It Was", "Harry Styles"),
+        ("Night Changes", "One Direction"),
+        ("Fix You", "Coldplay"),
+    ]
+
+    def _normalize_quiz_answer(s: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+    def _check_quiz_guess(content: str, title: str, artist: str) -> bool:
+        guess = _normalize_quiz_answer(content)
+        if len(guess) < 2:
+            return False
+        t_norm = _normalize_quiz_answer(title)
+        a_norm = _normalize_quiz_answer(artist)
+        if t_norm and (t_norm in guess or (len(guess) >= 4 and guess in t_norm)):
+            return True
+        if a_norm and len(a_norm) >= 4 and a_norm in guess:
+            return True
+        return False
+
+    bot._check_quiz_guess = _check_quiz_guess  # type: ignore[attr-defined]
+
+    @bot.tree.command(name="wrapped", description="Lihat Server Music Wrapped & statistik lagu terpopuler")
+    async def cmd_music_stats(interaction: discord.Interaction):
+        if not interaction.guild:
+            await interaction.response.send_message("Perintah ini hanya bisa dipakai di dalam server.", ephemeral=True)
+            return
+        gid = str(interaction.guild.id)
+        data = db_manager.get_guild_music_stats(gid, limit=5)
+        total_plays = data.get("total_plays", 0)
+        total_min = int(round((data.get("total_duration_sec", 0) or 0) / 60))
+        top_tracks = data.get("top_tracks") or []
+        top_artists = data.get("top_artists") or []
+        top_djs = data.get("top_requesters") or []
+
+        emb = _make_embed(
+            title=f"Server Music Wrapped — {interaction.guild.name}",
+            description=f"Total **{total_plays} lagu** diputar • **{total_min:,} menit** durasi dengar bersama.",
+            color=0x9E7EB5,
+            category_label="Athenaa Listening Stats",
+        )
+        if top_tracks:
+            lines = [f"`#{i}` **{t['title']}** — {t['artist']} (`{t['plays']}x`)" for i, t in enumerate(top_tracks[:5], 1)]
+            emb.add_field(name="Lagu Terpopuler", value="\n".join(lines), inline=False)
+        else:
+            emb.add_field(name="Lagu Terpopuler", value="Belum ada riwayat lagu tercatat. Mulai putar musik dengan `/play`!", inline=False)
+        if top_artists:
+            emb.add_field(
+                name="Top Artis",
+                value="\n".join(f"`#{i}` **{a['artist']}** (`{a['plays']}x`)" for i, a in enumerate(top_artists[:3], 1)),
+                inline=True,
+            )
+        if top_djs:
+            emb.add_field(
+                name="Top DJ / Requester",
+                value="\n".join(f"`#{i}` **{d['name']}** (`{d['plays']}x`)" for i, d in enumerate(top_djs[:3], 1)),
+                inline=True,
+            )
+        await interaction.response.send_message(embed=emb)
+
+    @bot.tree.command(name="tebaklagu", description="Main Game Tebak Lagu di Voice Channel dan menangkan hadiah EXP RPG!")
+    @app_commands.describe(ronde="Jumlah ronde permainan (1-10, default 5)")
+    async def cmd_tebaklagu(interaction: discord.Interaction, ronde: int = 5):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("Perintah ini hanya bisa dijalankan di server.", ephemeral=True)
+            return
+        if not interaction.user.voice or not interaction.user.voice.channel:
+            await interaction.response.send_message("Masuk ke Voice Channel terlebih dahulu untuk memulai Tebak Lagu!", ephemeral=True)
+            return
+
+        gid = str(interaction.guild.id)
+        cid = str(interaction.channel_id)
+        if cid in _active_quiz_games:
+            await interaction.response.send_message("Masih ada sesi Tebak Lagu yang sedang berjalan di channel ini!", ephemeral=True)
+            return
+
+        rounds = max(1, min(10, int(ronde or 5)))
+        import random
+        chosen = random.sample(_QUIZ_TRACK_POOL, min(rounds, len(_QUIZ_TRACK_POOL)))
+        quiz_state: Dict[str, Any] = {
+            "guild_id": gid,
+            "channel_id": cid,
+            "running": True,
+            "scores": {},
+            "current_answer": None,
+            "winner_event": None,
+            "winner_info": None,
+        }
+        _active_quiz_games[cid] = quiz_state
+
+        await interaction.response.send_message(
+            embed=_make_embed(
+                title=f"Game Tebak Lagu Dimulai ({len(chosen)} Ronde)!",
+                description=(
+                    "Dengarkan potongan lagu di Voice Channel lalu ketik **judul lagu** atau **nama artisnya** langsung di chat ini.\n"
+                    "Penjawab tercepat di tiap ronde langsung mendapatkan **+35 EXP RPG**!\n"
+                    "Ketik `/tebaklagu_stop` kapan saja untuk menghentikan permainan."
+                ),
+                color=0x9E7EB5,
+                category_label="Athenaa Voice Quiz",
+            )
+        )
+
+        async def _run_quiz_loop() -> None:
+            try:
+                vch = interaction.user.voice.channel  # type: ignore
+                vc = interaction.guild.voice_client  # type: ignore
+                if vc is None or not vc.is_connected():
+                    vc = await vch.connect()
+                elif vc.channel and vc.channel.id != vch.id:
+                    await vc.move_to(vch)
+
+                channel = interaction.channel
+                for idx, (q_title, q_artist) in enumerate(chosen, 1):
+                    if not quiz_state.get("running"):
+                        break
+                    extracted = await asyncio.to_thread(
+                        music_service.extract_playable_stream_ytdlp,
+                        f"{q_title} {q_artist} official audio",
+                    )
+                    if not extracted or not extracted.get("stream_url"):
+                        continue
+
+                    stream_src = str(extracted["stream_url"])
+                    ev = asyncio.Event()
+                    quiz_state["current_answer"] = (q_title, q_artist)
+                    quiz_state["winner_event"] = ev
+                    quiz_state["winner_info"] = None
+
+                    if vc.is_playing() or vc.is_paused():
+                        vc.stop()
+                    before_opts = "-ss 00:00:35" if not stream_src.startswith("http") else "-reconnect 1 -reconnect_streamed 1 -ss 00:00:35"
+                    try:
+                        src = discord.FFmpegOpusAudio(
+                            stream_src,
+                            before_options=before_opts,
+                            options="-vn -t 22 -compression_level 2 -threads 1",
+                        )
+                        vc.play(src)
+                    except Exception:
+                        continue
+
+                    if channel:
+                        await channel.send(
+                            embed=_make_embed(
+                                title=f"Ronde {idx}/{len(chosen)} — Lagu Diputar!",
+                                description="Tebak **judul** atau **artis** lagu ini dalam **22 detik**!",
+                                color=0x7F5D99,
+                                category_label="Athenaa Voice Quiz",
+                            )
+                        )
+
+                    try:
+                        await asyncio.wait_for(ev.wait(), timeout=22.0)
+                    except asyncio.TimeoutError:
+                        pass
+
+                    if vc.is_playing():
+                        vc.stop()
+
+                    winner = quiz_state.get("winner_info")
+                    quiz_state["current_answer"] = None
+                    if winner and channel:
+                        w_uid, w_name = winner
+                        quiz_state["scores"][w_name] = quiz_state["scores"].get(w_name, 0) + 1
+                        try:
+                            leveling_service.process_voice_activity(
+                                guild_id=gid,
+                                user_id=str(w_uid),
+                                username=w_name,
+                                display_name=w_name,
+                                activity_type="quiz_win",
+                                cooldown_seconds=0,
+                                exp_gain=35,
+                            )
+                        except Exception:
+                            pass
+                        await channel.send(
+                            f"Benar! <@{w_uid}> menjawab tepat — **{q_title}** oleh **{q_artist}** (**+35 EXP**)"
+                        )
+                    elif channel and quiz_state.get("running"):
+                        await channel.send(f"Waktu habis! Jawabannya adalah **{q_title}** oleh **{q_artist}**.")
+                    await asyncio.sleep(2.0)
+
+                if interaction.channel:
+                    ranked = sorted(quiz_state["scores"].items(), key=lambda kv: kv[1], reverse=True)
+                    if ranked:
+                        board = "\n".join(f"`#{i}` **{name}** — {pts} poin (`+{pts * 35} EXP`)" for i, (name, pts) in enumerate(ranked[:5], 1))
+                    else:
+                        board = "Belum ada yang berhasil menjawab di sesi ini."
+                    await interaction.channel.send(
+                        embed=_make_embed(
+                            title="Game Tebak Lagu Selesai!",
+                            description=board,
+                            color=0xC4A4DA,
+                            category_label="Athenaa Voice Quiz • Podium",
+                        )
+                    )
+            finally:
+                _active_quiz_games.pop(cid, None)
+
+        asyncio.create_task(_run_quiz_loop())
+
+    @bot.tree.command(name="tebaklagu_stop", description="Hentikan sesi Game Tebak Lagu yang sedang berjalan")
+    async def cmd_tebaklagu_stop(interaction: discord.Interaction):
+        cid = str(interaction.channel_id)
+        q = _active_quiz_games.get(cid)
+        if not q:
+            await interaction.response.send_message("Tidak ada sesi Tebak Lagu yang aktif di channel ini.", ephemeral=True)
+            return
+        q["running"] = False
+        ev = q.get("winner_event")
+        if ev:
+            ev.set()
+        await interaction.response.send_message("Game Tebak Lagu dihentikan.")
+
+    @bot.tree.command(name="reminders", description="Lihat daftar pengingat aktif milikmu di server ini")
+    async def cmd_list_reminders(interaction: discord.Interaction):
+        if not interaction.guild:
+            await interaction.response.send_message("Perintah ini hanya bisa dipakai di server.", ephemeral=True)
+            return
+        items = db_manager.list_user_reminders(str(interaction.guild.id), str(interaction.user.id))
+        if not items:
+            await interaction.response.send_message(
+                "Kamu belum punya pengingat aktif. Coba ketik `@Athena ingetin 10 menit lagi cek tugas`!",
+                ephemeral=True,
+            )
+            return
+        wib = timezone(timedelta(hours=7))
+        lines = []
+        for it in items:
+            try:
+                dt_wib = datetime.fromisoformat(it["remind_at"]).astimezone(wib).strftime("%d %b %Y %H:%M WIB")
+            except Exception:
+                dt_wib = it["remind_at"]
+            lines.append(f"• `#{it['id']}` **{dt_wib}** — {it['message']}")
+        await interaction.response.send_message(
+            embed=_make_embed(
+                title="Daftar Pengingat Aktif",
+                description="\n".join(lines),
+                color=0x9E7EB5,
+                category_label="Athenaa Natural Reminder",
+            ),
+            ephemeral=True,
+        )
+
+    async def _user_reminder_dispatch_loop() -> None:
+        await bot.wait_until_ready()
+        while not bot.is_closed():
+            try:
+                due_list = db_manager.list_due_reminders(datetime.now(timezone.utc).isoformat())
+                for rem in due_list:
+                    db_manager.mark_reminder_sent(rem["id"])
+                    try:
+                        ch_id = int(rem["channel_id"]) if str(rem["channel_id"]).isdigit() else 0
+                        ch = bot.get_channel(ch_id) if ch_id else None
+                        if ch is not None and hasattr(ch, "send"):
+                            await ch.send(
+                                content=f"<@{rem['user_id']}>",
+                                embed=_make_embed(
+                                    title="Pengingat Athenaa",
+                                    description=rem["message"],
+                                    color=0xC4A4DA,
+                                    category_label="Natural Reminder",
+                                ),
+                            )
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            await asyncio.sleep(20.0)
+
+    bot._user_reminder_dispatch_loop = _user_reminder_dispatch_loop  # type: ignore[attr-defined]
+
+    # v8.5: Register All-in-One 6 Command Groups (/util, /dev, /fun, /games, /social, /info)
+    try:
+        from app.bot.allinone_commands import register_allinone_commands
+        register_allinone_commands(bot, db_manager, leveling_service, _make_embed)
+    except Exception as _aio_exc:
+        logger.exception("Gagal mendaftarkan All-in-One commands: %s", _aio_exc)
 
     return bot

@@ -1150,6 +1150,7 @@ def _serialize_music_state(guild_id: str) -> Dict[str, Any]:
         "active_radio_name": st.active_radio_name,
         "current_track": _serialize_track_for_web(st.current_track) if st.current_track else None,
         "queue": [_serialize_track_for_web(item) for item in st.queue],
+        "recent_tracks": [_serialize_track_for_web(item) for item in reversed(getattr(st, "recent_tracks", [])[-8:])],
         "radios": VERIFIED_RADIO_STATIONS,
     }
 
@@ -1710,12 +1711,55 @@ def create_fastapi_app():
             return {}
         return {uid: info for uid, info in vmap.items() if str(info.get("guild_id") or "") in allowed_gids}
 
+    def _get_guild_voice_listeners(guild_id: str, host_user_id: str = "") -> List[Dict[str, Any]]:
+        """Mengambil daftar pendengar (member non-bot) yang sedang berada di Voice Channel aktif server ini."""
+        live_bot = getattr(app.state, "bot", None)
+        if live_bot is None:
+            return []
+        gid_s = str(guild_id or "").strip()
+        host_s = str(host_user_id or "").strip()
+        try:
+            for g in getattr(live_bot, "guilds", []) or []:
+                if str(getattr(g, "id", "") or "").strip() != gid_s:
+                    continue
+                target_vc = None
+                bot_vc = getattr(g, "voice_client", None)
+                if bot_vc and getattr(bot_vc, "is_connected", lambda: False)() and getattr(bot_vc, "channel", None):
+                    target_vc = bot_vc.channel
+                else:
+                    st_g = queue_service.get_state(gid_s)
+                    for vc in getattr(g, "voice_channels", []) or []:
+                        if st_g.voice_channel_id and str(getattr(vc, "id", "")) == str(st_g.voice_channel_id):
+                            target_vc = vc
+                            break
+                        non_bots = [m for m in (getattr(vc, "members", []) or []) if not getattr(m, "bot", False)]
+                        if non_bots and target_vc is None:
+                            target_vc = vc
+                if target_vc is None:
+                    return []
+                listeners: List[Dict[str, Any]] = []
+                for m in getattr(target_vc, "members", []) or []:
+                    if getattr(m, "bot", False):
+                        continue
+                    mid = str(getattr(m, "id", "") or "")
+                    mname = str(getattr(m, "display_name", None) or getattr(m, "name", None) or "Member")
+                    listeners.append({
+                        "id": mid,
+                        "name": mname,
+                        "is_host": bool(host_s and mid == host_s),
+                    })
+                return listeners
+        except Exception:
+            pass
+        return []
+
     async def _broadcast_guild_state(guild_id: str) -> None:
         if not ws_clients:
             return
         vmap_scoped = _filter_voice_map_for_guilds(_build_user_voice_map(), {str(guild_id)})
         st_payload = _serialize_music_state(guild_id)
         st_payload["user_voice_map"] = vmap_scoped
+        st_payload["voice_listeners"] = _get_guild_voice_listeners(guild_id, st_payload.get("host_user_id", ""))
         payload = json.dumps(
             {
                 "type": "MUSIC_STATE_UPDATE",
@@ -1845,6 +1889,7 @@ def create_fastapi_app():
             vmap_init = _filter_voice_map_for_guilds(_build_user_voice_map(), {str(init_guild_id)})
             st_init = _serialize_music_state(init_guild_id)
             st_init["user_voice_map"] = vmap_init
+            st_init["voice_listeners"] = _get_guild_voice_listeners(init_guild_id, st_init.get("host_user_id", ""))
             await ws.send_text(
                 json.dumps(
                     {
@@ -2178,7 +2223,7 @@ def create_fastapi_app():
                     "user": issued["user"],
                 }
             )
-            redirect_target = f"/?session_token={urllib.parse.quote(token_str)}"
+            redirect_target = f"/console?session_token={urllib.parse.quote(token_str)}"
             html_page = f"""<!doctype html>
 <html lang="id">
 <head><meta charset="utf-8"><title>Login Berhasil : Athenaa</title></head>
@@ -2500,6 +2545,8 @@ def create_fastapi_app():
             "modlog_channel_id",
             "ai_chat_enabled",
             "announce_next_track",
+            "music_247_mode",
+            "music_autoleave_minutes",
         )
         set_clauses = []
         params = []
@@ -2658,6 +2705,7 @@ def create_fastapi_app():
         st_data["user_voice_map"] = _build_user_voice_map()
         st_data["active_voice_guild_id"] = vinfo["guild_id"] if vinfo else ""
         st_data["user_in_this_guild_voice"] = bool(vc_in_this_guild)
+        st_data["voice_listeners"] = _get_guild_voice_listeners(guild_id, st_data.get("host_user_id", ""))
         return st_data
 
     @app.post("/api/guilds/{guild_id}/music/play")
@@ -2963,6 +3011,68 @@ def create_fastapi_app():
     # =========================================================================
     # Library, Favorites & Playlists Endpoints
     # =========================================================================
+
+
+    @app.get("/api/public/commands")
+    async def api_public_commands():
+        """Katalog lengkap perintah All-in-One Athenaa untuk halaman /commands (publik)."""
+        from app.bot.allinone_commands import build_public_command_catalog
+        cmds = build_public_command_catalog()
+        return {"total": len(cmds), "commands": cmds}
+
+    @app.get("/api/public/stats")
+    async def api_public_stats(request: Request):
+        """Statistik publik ringan untuk Landing Page /home (tanpa perlu login)."""
+        g_stats = db_manager.get_global_public_stats()
+        live_bot = getattr(request.app.state, "bot", None)
+        live_guilds = 0
+        ping_ms = 0
+        active_voices = 0
+        bot_online = False
+        if live_bot is not None:
+            try:
+                bot_online = bool(live_bot.is_ready())
+                live_guilds = len(getattr(live_bot, "guilds", []) or [])
+                lat = float(getattr(live_bot, "latency", 0.0) or 0.0)
+                ping_ms = int(round(lat * 1000)) if lat > 0 else 0
+                active_voices = len(getattr(live_bot, "voice_clients", []) or [])
+            except Exception:
+                pass
+        return {
+            "online": bot_online,
+            "servers": max(live_guilds, g_stats.get("total_guilds_db", 0)),
+            "total_plays": g_stats.get("total_plays", 0),
+            "total_users": g_stats.get("total_users_rpg", 0),
+            "active_voices": active_voices,
+            "ping_ms": ping_ms,
+            "version": "8.0",
+        }
+
+    @app.get("/api/guilds/{guild_id}/music/stats")
+    async def api_guild_music_stats(guild_id: str, request: Request):
+        """Server Music Wrapped & Listening Stats (v8.0)."""
+        _require_guild_session(request, guild_id=guild_id, require_admin=False)
+        return db_manager.get_guild_music_stats(guild_id, limit=8)
+
+    @app.post("/api/guilds/{guild_id}/music/reorder")
+    async def api_guild_music_reorder(guild_id: str, request: Request):
+        """Drag-and-Drop Reorder Antrean Musik (v8.0)."""
+        _require_guild_session(request, guild_id=guild_id, require_admin=False)
+        body = await request.json()
+        try:
+            from_idx = int(body.get("from_index", -1))
+            to_idx = int(body.get("to_index", -1))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Indeks antrean tidak valid.")
+        if from_idx < 0 or to_idx < 0:
+            raise HTTPException(status_code=400, detail="Indeks antrean harus >= 0.")
+        st = queue_service.reorder_item(guild_id, from_idx, to_idx)
+        try:
+            await broadcast_guild_state(guild_id)
+        except Exception:
+            pass
+        return {"ok": True, "queue_length": len(st.queue)}
+
     @app.get("/api/guilds/{guild_id}/library")
     async def api_guild_library(guild_id: str, request: Request):
         sess = _extract_session(request)
@@ -3662,6 +3772,53 @@ def create_fastapi_app():
     if (STATIC_DIR / "assets").exists():
         app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
 
+    @app.get("/")
+    async def serve_root_redirect(request: Request):
+        st_tok = request.query_params.get("session_token")
+        if st_tok:
+            return RedirectResponse(url=f"/console?session_token={urllib.parse.quote(st_tok)}", status_code=302)
+        return RedirectResponse(url="/home", status_code=302)
+
+    @app.get("/home")
+    @app.get("/home/")
+    async def serve_landing_page():
+        no_cache_headers = {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        }
+        home_html = STATIC_DIR / "home.html"
+        if home_html.exists():
+            return HTMLResponse(home_html.read_text(encoding="utf-8", errors="ignore"), headers=no_cache_headers)
+        return RedirectResponse(url="/console", status_code=302)
+
+
+    @app.get("/commands")
+    @app.get("/commands/")
+    async def serve_commands_catalog():
+        no_cache_headers = {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        }
+        cmd_html = STATIC_DIR / "commands.html"
+        if cmd_html.exists():
+            return HTMLResponse(cmd_html.read_text(encoding="utf-8", errors="ignore"), headers=no_cache_headers)
+        return RedirectResponse(url="/home", status_code=302)
+
+    @app.get("/console")
+    @app.get("/console/")
+    async def serve_web_console():
+        no_cache_headers = {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        }
+        index_html = STATIC_DIR / "index.html"
+        if index_html.exists():
+            return HTMLResponse(index_html.read_text(encoding="utf-8", errors="ignore"), headers=no_cache_headers)
+        return JSONResponse({"status": "Athenaa API Running"})
+
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
         no_cache_headers = {
@@ -3679,12 +3836,7 @@ def create_fastapi_app():
         index_html = STATIC_DIR / "index.html"
         if index_html.exists():
             raw_html = index_html.read_text(encoding="utf-8", errors="ignore")
-            raw_html = raw_html.replace("/assets/index-t6EOnP72.js", "/assets/athenaa-ui-v51.js?v=20261118v65")
-            if "</body>" in raw_html:
-                patched_html = raw_html.replace("</body>", f"{UI_CUSTOMIZATION_INJECTION}\n</body>")
-            else:
-                patched_html = raw_html + UI_CUSTOMIZATION_INJECTION
-            return HTMLResponse(patched_html, headers=no_cache_headers)
+            return HTMLResponse(raw_html, headers=no_cache_headers)
         return JSONResponse({"status": "Athenaa API Running", "web_ui": "Jalankan npm run build untuk menyertakan static UI"})
 
     return app
