@@ -1,17 +1,10 @@
-&lt;div align=&quot;center&quot;&gt;
 
-&lt;img src=&quot;athenaa/logo.png&quot; alt=&quot;Athenaa Logo&quot; width=&quot;128&quot; /&gt;
 
 # Athenaa
 
 **All-in-One Discord Bot & Real-Time Web Console**
 
-[Beranda](https://bot.athenaa.my.id/home) •
-[Katalog Perintah](https://bot.athenaa.my.id/commands) •
-[Web Console](https://bot.athenaa.my.id/console) •
-[Undang Bot](https://bot.athenaa.my.id/invite)
-
-&lt;/div&gt;
+[Beranda](https://bot.athenaa.my.id/home) • [Katalog Perintah](https://bot.athenaa.my.id/commands) • [Web Console](https://bot.athenaa.my.id/console) • [Undang Bot](https://bot.athenaa.my.id/invite)
 
 ## Ringkasan
 
@@ -128,6 +121,7 @@ Sebelum melakukan instalasi di lokal maupun server, pastikan hal berikut sudah t
      python -m venv .venv
      .venv\Scripts\Activate.ps1
      
+     
      ```
 
    * **macOS / Linux:**
@@ -136,12 +130,14 @@ Sebelum melakukan instalasi di lokal maupun server, pastikan hal berikut sudah t
      python3 -m venv .venv
      source .venv/bin/activate
      
+     
      ```
 
 3. **Pasang Dependensi Python**
 
    ```
    pip install -r requirements.txt
+   
    
    ```
 
@@ -161,6 +157,7 @@ Sebelum melakukan instalasi di lokal maupun server, pastikan hal berikut sudah t
    ```
    python -m app.main
    
+   
    ```
 
    Setelah aktif, bot Discord langsung online dan Web Console dapat dibuka di `http://localhost:10031/home`.
@@ -172,6 +169,7 @@ Sebelum melakukan instalasi di lokal maupun server, pastikan hal berikut sudah t
    ```
    sudo apt update && sudo apt install -y python3 python3-venv python3-pip ffmpeg libopus0 git
    
+   
    ```
 
 2. **Siapkan Proyek & Virtual Environment**
@@ -181,6 +179,7 @@ Sebelum melakukan instalasi di lokal maupun server, pastikan hal berikut sudah t
    python3 -m venv .venv
    source .venv/bin/activate
    pip install --upgrade pip && pip install -r requirements.txt
+   
    
    ```
 
@@ -193,6 +192,7 @@ Sebelum melakukan instalasi di lokal maupun server, pastikan hal berikut sudah t
    ```
    chmod +x start.sh
    ./start.sh
+   
    
    ```
 
