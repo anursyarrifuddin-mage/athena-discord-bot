@@ -1,23 +1,54 @@
+# Dependencies & Builds
 node_modules/
+frontend/node_modules/
+frontend/dist/
 dist/
 build/
+
+# Environment & Secrets
 .env
-.env.local
-.DS_Store
-*.log
+.env.*
+!.env.example
+!athenaa/.env.example
+*.pem
+*.key
+*.crt
+*.enc
+athenaa/data/certs/
+
+# Databases, Backups & Runtime State
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.bak
+*.gz
+athenaa/data/*.db*
+athenaa/data/backups/
+backups/
 logs/
-data/*.db
-data/*.db-journal
-data/*.db-wal
-data/*.bak
-data/*.gz
-data/*.enc
+athenaa/logs/*
+!athenaa/logs/.gitkeep
+
+# Uploaded Runtime Modules
 modules/*
-!modules/.gitkeep
+athenaa/modules/*
+!athenaa/modules/.gitkeep
+
+# Python & Test Caches
 __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .venv/
 venv/
+
+# OS & Release Artifacts
+.DS_Store
+Thumbs.db
+*.log
 .playwright-cli/
+release_artifacts/
+*.zip

@@ -309,6 +309,18 @@ CREATE TABLE IF NOT EXISTS user_reputations (
 CREATE INDEX IF NOT EXISTS idx_user_rep_receiver ON user_reputations(guild_id, receiver_id);
 CREATE INDEX IF NOT EXISTS idx_user_rep_giver ON user_reputations(guild_id, giver_id, given_at DESC);
 
+CREATE TABLE IF NOT EXISTS social_interactions (
+    guild_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (guild_id, actor_id, target_id, action)
+);
+CREATE INDEX IF NOT EXISTS idx_social_inter_actor ON social_interactions(guild_id, actor_id);
+CREATE INDEX IF NOT EXISTS idx_social_inter_target ON social_interactions(guild_id, target_id);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
     log_id TEXT PRIMARY KEY,
     guild_id TEXT NOT NULL,
@@ -467,7 +479,7 @@ class DatabaseManager:
 
 
     # =========================================================================
-    # Athenaa v8.0: Server Music Wrapped Stats & Natural User Reminders
+    # Athenaa v1.5.1: Server Music Wrapped Stats & Natural User Reminders
     # =========================================================================
     def record_music_play(
         self,
@@ -660,6 +672,105 @@ class DatabaseManager:
                 (str(guild_id), str(receiver_id)),
             ).fetchone()
             return True, "OK", int(tot_row["c"] if tot_row else 1)
+
+
+
+    def record_social_interaction(
+        self,
+        guild_id: str,
+        actor_id: str,
+        target_id: str,
+        action: str,
+    ) -> int:
+        """Catat interaksi /social antar-member di SQLite dan kembalikan jumlah total pasangan ini."""
+        gid = str(guild_id or "global")
+        aid = str(actor_id or "")
+        tid = str(target_id or "")
+        act = str(action or "").strip().lower()[:32]
+        if not aid or not tid or not act:
+            return 0
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO social_interactions (guild_id, actor_id, target_id, action, count, updated_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                ON CONFLICT(guild_id, actor_id, target_id, action)
+                DO UPDATE SET count = count + 1, updated_at = excluded.updated_at
+                """,
+                (gid, aid, tid, act, now_iso),
+            )
+            row = conn.execute(
+                """
+                SELECT count FROM social_interactions
+                WHERE guild_id = ? AND actor_id = ? AND target_id = ? AND action = ?
+                """,
+                (gid, aid, tid, act),
+            ).fetchone()
+            return int(row["count"] if row else 1)
+
+    def get_social_interaction_summary(self, guild_id: str, user_id: str) -> Dict[str, Any]:
+        """Ringkasan statistik interaksi /social (terkirim, diterima, aksi favorit & partner utama)."""
+        gid = str(guild_id or "global")
+        uid = str(user_id or "")
+        with self.transaction() as conn:
+            sent_row = conn.execute(
+                "SELECT COALESCE(SUM(count), 0) AS total FROM social_interactions WHERE guild_id = ? AND actor_id = ?",
+                (gid, uid),
+            ).fetchone()
+            recv_row = conn.execute(
+                "SELECT COALESCE(SUM(count), 0) AS total FROM social_interactions WHERE guild_id = ? AND target_id = ?",
+                (gid, uid),
+            ).fetchone()
+            top_recv = conn.execute(
+                """
+                SELECT action, SUM(count) AS total
+                FROM social_interactions
+                WHERE guild_id = ? AND target_id = ?
+                GROUP BY action
+                ORDER BY total DESC, action ASC
+                LIMIT 1
+                """,
+                (gid, uid),
+            ).fetchone()
+            top_sent = conn.execute(
+                """
+                SELECT action, SUM(count) AS total
+                FROM social_interactions
+                WHERE guild_id = ? AND actor_id = ?
+                GROUP BY action
+                ORDER BY total DESC, action ASC
+                LIMIT 1
+                """,
+                (gid, uid),
+            ).fetchone()
+            top_partner = conn.execute(
+                """
+                SELECT partner_id, SUM(total) AS grand_total FROM (
+                    SELECT target_id AS partner_id, SUM(count) AS total
+                    FROM social_interactions
+                    WHERE guild_id = ? AND actor_id = ? AND target_id != ?
+                    GROUP BY target_id
+                    UNION ALL
+                    SELECT actor_id AS partner_id, SUM(count) AS total
+                    FROM social_interactions
+                    WHERE guild_id = ? AND target_id = ? AND actor_id != ?
+                    GROUP BY actor_id
+                )
+                GROUP BY partner_id
+                ORDER BY grand_total DESC
+                LIMIT 1
+                """,
+                (gid, uid, uid, gid, uid, uid),
+            ).fetchone()
+        return {
+            "sent_total": int(sent_row["total"] if sent_row else 0),
+            "received_total": int(recv_row["total"] if recv_row else 0),
+            "top_received_action": (str(top_recv["action"]), int(top_recv["total"])) if top_recv else None,
+            "top_sent_action": (str(top_sent["action"]), int(top_sent["total"])) if top_sent else None,
+            "top_partner_id": str(top_partner["partner_id"]) if top_partner else None,
+            "top_partner_count": int(top_partner["grand_total"]) if top_partner else 0,
+        }
 
 
 db_manager = DatabaseManager()

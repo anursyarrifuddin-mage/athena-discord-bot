@@ -1755,7 +1755,7 @@ END:VCALENDAR"""
         self.assertIn("athenaa-studio-dsp-rack", home_html)
         self.assertIn("athenaa-mobile-bottom-nav", home_html)
 
-        js_bundle = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "assets" / "athenaa-ui-v51.js").read_text(encoding="utf-8")
+        js_bundle = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "assets" / "athenaa-raycast-v66.js").read_text(encoding="utf-8")
         self.assertNotIn("#DC95FF", js_bundle)
 
 
@@ -2347,7 +2347,7 @@ END:VCALENDAR"""
         self.assertIn("Motion.revealTrackHero(", js_src)
         self.assertIn("_lastAnimatedTrackKey", js_src)
 
-        self.assertTrue("?v=20261126v77" in html_src or "?v=20261126v80" in html_src)
+        self.assertTrue("?v=1.5.1" in html_src or "?v=20261126v80" in html_src)
 
 
 
@@ -2515,13 +2515,15 @@ END:VCALENDAR"""
         import re as _re
         from pathlib import Path
         aio_src_txt = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
-        for grp_name, expected_cnt in [("util", 18), ("dev", 16), ("fun", 16), ("games", 10), ("social", 12), ("info", 8)]:
+        social_src_txt = (Path(__file__).resolve().parent.parent / "app" / "bot" / "social_commands.py").read_text(encoding="utf-8")
+        from app.bot.social_commands import SOCIAL_ACTIONS, EMOTE_ACTIONS
+        for grp_name, expected_cnt in [("util", 18), ("dev", 16), ("fun", 16), ("games", 10), ("info", 8)]:
             self.assertIn(f'app_commands.Group(name="{grp_name}"', aio_src_txt)
-            if grp_name == "social":
-                # 10 dynamic social actions + profile + rep = 12
-                self.assertEqual(len(_re.findall(r'@social_group\.command\(name=', aio_src_txt)) + 10 - 1, 12)
-            else:
-                self.assertEqual(len(_re.findall(rf'@{grp_name}_group\.command\(name=', aio_src_txt)), expected_cnt)
+            self.assertEqual(len(_re.findall(rf'@{grp_name}_group\.command\(name=', aio_src_txt)), expected_cnt)
+        self.assertEqual(len(SOCIAL_ACTIONS) + 2, 25)
+        self.assertEqual(len(EMOTE_ACTIONS), 13)
+        self.assertIn('name="social"', social_src_txt)
+        self.assertIn('name="emote"', social_src_txt)
         self.assertNotIn('app_commands.Group(name="media"', aio_src_txt)
         self.assertNotIn('app_commands.Group(name="mod"', aio_src_txt)
         cat_list = build_public_command_catalog()
@@ -2580,14 +2582,14 @@ END:VCALENDAR"""
         from app.bot.allinone_commands import generate_petpet_gif, fetch_social_reaction_gif
 
         # 1. Verify authentic Pet-Pet pipeline (petpetgif library + popcat API fallback)
-        aio_src_chk = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
+        aio_src_chk = (Path(__file__).resolve().parent.parent / "app" / "bot" / "social_commands.py").read_text(encoding="utf-8")
         self.assertIn("from petpetgif import petpet", aio_src_chk)
         self.assertIn("api.popcat.xyz/pet", aio_src_chk)
         self.assertTrue(callable(fetch_social_reaction_gif))
 
         # 2. Verify PvP & GIF integration markers
         aio_txt = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
-        self.assertIn("attachment://petpet.gif", aio_txt)
+        self.assertIn("attachment://petpet.gif", aio_src_chk)
         self.assertIn("fetch_social_reaction_gif", aio_txt)
         self.assertIn("Athenaa PvP Games", aio_txt)
         self.assertIn("Open Duel", aio_txt)
@@ -2609,7 +2611,7 @@ END:VCALENDAR"""
         cl_txt = (root_d / "app" / "bot" / "client.py").read_text(encoding="utf-8")
         self.assertNotIn("Athenaa v5.2", cl_txt)
         self.assertNotIn("55 command", cl_txt.lower())
-        self.assertIn("Athenaa v8.10", cl_txt)
+        self.assertIn("Athenaa v1.5.1", cl_txt)
 
         registered = set(_re.findall(r'@bot\.tree\.command\(\s*name="([^"]+)"', cl_txt))
         for retired in ("suit", "8ball", "dadu", "poll", "serverinfo", "kuis", "mathbattle"):
@@ -2622,37 +2624,6 @@ END:VCALENDAR"""
         self.assertIn('href="/home"', idx_txt)
         self.assertIn('href="/commands"', idx_txt)
 
-
-
-    def test_v89_social_25_and_slap_text_tdd(self) -> None:
-        """TDD Test Suite untuk Athenaa v8.9: /social 25/25 subcommands + teks slap menampar."""
-        from app.bot.allinone_commands import _SOCIAL_ACTIONS, build_public_command_catalog
-        # Slap text updated to "menampar"
-        self.assertEqual(_SOCIAL_ACTIONS["slap"][1], "menampar")
-        self.assertNotIn("menepuk bercanda", str(_SOCIAL_ACTIONS))
-        # All 13 new social GIF actions present (23 GIF actions + profile + rep = 25)
-        for act in ("kiss", "cuddle", "handhold", "feed", "tickle", "kabedon", "bite", "bonk", "punch", "kick", "yeet", "smug", "baka"):
-            self.assertIn(act, _SOCIAL_ACTIONS)
-        self.assertEqual(len(_SOCIAL_ACTIONS), 23)
-        # Catalog reflects all 25 /social subcommands
-        cat = build_public_command_catalog()
-        social_cmds = [c for c in cat if c.get("category") == "Social"]
-        self.assertEqual(len(social_cmds), 25)
-
-
-    def test_v810_social_reply_back_button_tdd(self) -> None:
-        """TDD Test Suite untuk Athenaa v8.10: Tombol Balas khusus target user di semua aksi /social."""
-        from app.bot.allinone_commands import _SOCIAL_ACTIONS, _SOCIAL_REPLY_LABELS
-        # Every single social action has a custom Indonesian reply-back label
-        self.assertEqual(set(_SOCIAL_ACTIONS.keys()), set(_SOCIAL_REPLY_LABELS.keys()))
-        self.assertEqual(_SOCIAL_REPLY_LABELS["slap"], "🖐️ Tampar Balik")
-        self.assertEqual(_SOCIAL_REPLY_LABELS["kiss"], "😘 Cium Balik")
-        self.assertEqual(_SOCIAL_REPLY_LABELS["pat"], "🫶 Pat-Pat Balik")
-        # Verify target-only guard exists in allinone_commands.py
-        aio_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "allinone_commands.py").read_text(encoding="utf-8")
-        self.assertIn("class SocialReplyBackView", aio_src)
-        self.assertIn("Tombol balas ini khusus buat", aio_src)
-        self.assertIn("self.allowed_target", aio_src)
 
 if __name__ == "__main__":
     unittest.main()

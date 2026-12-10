@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict
 
+APP_VERSION = "1.5.1"
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -43,6 +44,12 @@ PLACEHOLDER_VALUES = {
     "https://example.com/auth/google/callback",
     "YOUR_DISCORD_TOKEN",
     "CHANGE_ME",
+    "YOUR_DISCORD_BOT_TOKEN",
+    "YOUR_DISCORD_CLIENT_ID",
+    "YOUR_DISCORD_CLIENT_SECRET",
+    "CHANGE_ME_GENERATE_64_HEX_RANDOM_SECRET",
+    "CHANGE_ME_GENERATE_64_HEX_RANDOM_KEY",
+    "CHANGE_ME_GENERATE_64_HEX_BACKUP_KEY",
 }
 
 
@@ -55,6 +62,7 @@ def _clean_env(name: str, default: str = "") -> str:
 
 @dataclass(frozen=True)
 class AppConfig:
+    app_version: str = APP_VERSION
     web_host: str = field(default_factory=lambda: os.environ.get("WEB_HOST", "0.0.0.0"))
     web_port: int = field(default_factory=lambda: int(os.environ.get("WEB_PORT", "10031")))
     web_base_url: str = field(default_factory=lambda: _clean_env("WEB_BASE_URL", "https://bot.athenaa.my.id"))

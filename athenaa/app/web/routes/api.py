@@ -26,33 +26,20 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Union
 
 from pydantic import BaseModel, Field
 
-try:
-    from pydantic import field_validator as _pydantic_field_validator  # type: ignore
-
-    PYDANTIC_V2 = True
-except ImportError:
-    from pydantic import validator as _pydantic_validator  # type: ignore
-
-    PYDANTIC_V2 = False
-
-
-def compat_field_validator(*fields: str, mode: str = "before"):
-    """Shim kompatibilitas validator untuk Pydantic v1 dan Pydantic v2."""
-    if PYDANTIC_V2:
-        return _pydantic_field_validator(*fields, mode=mode)
-    return _pydantic_validator(*fields, pre=(mode == "before"), allow_reuse=True)
-
-
-class CompatBaseModel(BaseModel):
-    """BaseModel dengan dukungan .model_validate() di Pydantic v1 maupun v2."""
-
-    @classmethod
-    def model_validate(cls, obj: Any, *args: Any, **kwargs: Any):
-        if PYDANTIC_V2 and hasattr(super(), "model_validate"):
-            return super().model_validate(obj, *args, **kwargs)  # type: ignore
-        return cls.parse_obj(obj)
-
-
+from app.config import APP_VERSION
+from app.web.schemas import (
+    AdminActionRequest,
+    CompatBaseModel,
+    ControlMusicRequest,
+    GuildSettingsUpdateRequest,
+    ModuleUploadRequest,
+    PYDANTIC_V2,
+    PlayMusicRequest,
+    SpotifyPlaylistImportRequest,
+    TaskCreateRequest,
+    TaskPatchRequest,
+    compat_field_validator,
+)
 try:
     from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status  # type: ignore
     from fastapi.middleware.cors import CORSMiddleware  # type: ignore
@@ -965,113 +952,7 @@ def _resolve_oauth_redirect_uri(request: Optional[Request] = None) -> str:
 # =========================================================================
 # Security: Pydantic Models for Request Validation (Pydantic v1 & v2 Compatible)
 # =========================================================================
-class PlayMusicRequest(CompatBaseModel):
-    title: str = Field(..., min_length=1, max_length=500)
-    artist: Optional[str] = Field(default="Unknown", max_length=500)
-    album: Optional[str] = Field(default="", max_length=500)
-    duration_sec: Optional[Union[int, float]] = Field(default=180, ge=0, le=86400)
-    source_type: Optional[str] = Field(default="youtube", max_length=100)
-    source_url: Optional[str] = Field(default="", max_length=4096)
-    stream_url: Optional[str] = Field(default="", max_length=4096)
-    thumbnail_url: Optional[str] = Field(default="", max_length=4096)
-    play_now: Optional[bool] = False
-    requester_id: Optional[str] = None
-    requester_name: Optional[str] = None
-    user_roles: Optional[List[str]] = None
-    is_admin: Optional[bool] = None
-    is_owner: Optional[bool] = None
-
-    @compat_field_validator("artist", "album", "source_url", "stream_url", "thumbnail_url", "source_type", mode="before")
-    @classmethod
-    def coerce_none_to_str(cls, v: Any) -> str:
-        return str(v or "")
-
-    @compat_field_validator("duration_sec", mode="before")
-    @classmethod
-    def coerce_duration(cls, v: Any) -> int:
-        try:
-            return max(0, int(float(v or 0)))
-        except (ValueError, TypeError):
-            return 0
-
-
-class ControlMusicRequest(CompatBaseModel):
-    action: str = Field(..., min_length=1, max_length=50)
-    item_id: Optional[str] = Field(default="")
-    value: Optional[Union[int, float, str, bool]] = None
-    actor_id: Optional[str] = None
-    actor_name: Optional[str] = None
-    user_roles: Optional[List[str]] = None
-    is_admin: Optional[bool] = None
-    is_owner: Optional[bool] = None
-
-    @compat_field_validator("action", mode="before")
-    @classmethod
-    def normalize_action(cls, v: Any) -> str:
-        return str(v or "").strip().lower()
-
-    @compat_field_validator("item_id", mode="before")
-    @classmethod
-    def normalize_item_id(cls, v: Any) -> str:
-        return str(v or "").strip()
-
-
-class SpotifyPlaylistImportRequest(CompatBaseModel):
-    spotify_url: Optional[str] = Field(default="", max_length=2048)
-    url: Optional[str] = Field(default="", max_length=2048)
-    name: Optional[str] = Field(default="", max_length=200)
-    play_immediately: Optional[bool] = False
-    queue_now: Optional[bool] = False
-    owner_user_id: Optional[str] = None
-    owner_username: Optional[str] = None
-
-
-class TaskCreateRequest(CompatBaseModel):
-    course_name: str = Field(default="Umum", max_length=100)
-    title: str = Field(..., min_length=1, max_length=200)
-    deadline_iso: str = Field(..., min_length=1)
-    created_by: str = Field(default="Aetheriaaa", max_length=100)
-    description: str = Field(default="", max_length=2000)
-    source_url: str = Field(default="", max_length=2048)
-
-
-class TaskPatchRequest(CompatBaseModel):
-    is_completed: Optional[bool] = None
-    actor_name: str = Field(default="Aetheriaaa", max_length=100)
-
-
-class ModuleUploadRequest(CompatBaseModel):
-    filename: str = Field(..., min_length=1, max_length=255)
-    size_bytes: int = Field(..., ge=1, le=15 * 1024 * 1024)
-    task_id: str = Field(default="", max_length=100)
-    content_base64: Optional[str] = Field(default="")
-
-    @compat_field_validator("filename", mode="before")
-    @classmethod
-    def validate_filename(cls, v: str) -> str:
-        v_str = str(v or "").strip()
-        if ".." in v_str or "/" in v_str or "\\" in v_str:
-            raise ValueError("Invalid filename: path traversal detected")
-        ext = Path(v_str).suffix.lower()
-        if ext not in {".pdf", ".doc", ".docx"}:
-            raise ValueError("Only .pdf, .doc, .docx files allowed")
-        return v_str
-
-
-class GuildSettingsUpdateRequest(CompatBaseModel):
-    music_channel_id: Optional[str] = None
-    task_channel_id: Optional[str] = None
-    dj_role_id: Optional[str] = None
-    moodle_ics_url_encrypted: Optional[str] = None
-    reminder_days_before: Optional[int] = Field(default=None, ge=0, le=30)
-    timezone: Optional[str] = Field(default=None, max_length=50)
-    exp_cooldown_seconds: Optional[int] = Field(default=None, ge=1, le=3600)
-
-
-class AdminActionRequest(CompatBaseModel):
-    guild_id: Optional[str] = Field(default="")
-
-
+# Pydantic schemas imported & re-exported from app.web.schemas
 # =========================================================================
 # Security: Rate Limiting & Audit Logging
 # =========================================================================
@@ -1461,7 +1342,7 @@ def create_fastapi_app():
         except asyncio.CancelledError:
             pass
 
-    app = FastAPI(title="Athenaa Discord Bot & Web Dashboard API", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Athenaa Discord Bot & Web Dashboard API", version=APP_VERSION, lifespan=lifespan)
 
     ws_clients: Set[WebSocket] = set()
     ws_guild_subscriptions: Dict[WebSocket, str] = {}
@@ -3013,50 +2894,20 @@ def create_fastapi_app():
     # =========================================================================
 
 
-    @app.get("/api/public/commands")
-    async def api_public_commands():
-        """Katalog lengkap perintah All-in-One Athenaa untuk halaman /commands (publik)."""
-        from app.bot.allinone_commands import build_public_command_catalog
-        cmds = build_public_command_catalog()
-        return {"total": len(cmds), "commands": cmds}
-
-    @app.get("/api/public/stats")
-    async def api_public_stats(request: Request):
-        """Statistik publik ringan untuk Landing Page /home (tanpa perlu login)."""
-        g_stats = db_manager.get_global_public_stats()
-        live_bot = getattr(request.app.state, "bot", None)
-        live_guilds = 0
-        ping_ms = 0
-        active_voices = 0
-        bot_online = False
-        if live_bot is not None:
-            try:
-                bot_online = bool(live_bot.is_ready())
-                live_guilds = len(getattr(live_bot, "guilds", []) or [])
-                lat = float(getattr(live_bot, "latency", 0.0) or 0.0)
-                ping_ms = int(round(lat * 1000)) if lat > 0 else 0
-                active_voices = len(getattr(live_bot, "voice_clients", []) or [])
-            except Exception:
-                pass
-        return {
-            "online": bot_online,
-            "servers": max(live_guilds, g_stats.get("total_guilds_db", 0)),
-            "total_plays": g_stats.get("total_plays", 0),
-            "total_users": g_stats.get("total_users_rpg", 0),
-            "active_voices": active_voices,
-            "ping_ms": ping_ms,
-            "version": "8.0",
-        }
+    from app.web.routes.public_routes import create_public_router
+    _pub_router = create_public_router(db_manager, STATIC_DIR)
+    if _pub_router is not None:
+        app.include_router(_pub_router)
 
     @app.get("/api/guilds/{guild_id}/music/stats")
     async def api_guild_music_stats(guild_id: str, request: Request):
-        """Server Music Wrapped & Listening Stats (v8.0)."""
+        """Server Music Wrapped & Listening Stats (v1.5.1)."""
         _require_guild_session(request, guild_id=guild_id, require_admin=False)
         return db_manager.get_guild_music_stats(guild_id, limit=8)
 
     @app.post("/api/guilds/{guild_id}/music/reorder")
     async def api_guild_music_reorder(guild_id: str, request: Request):
-        """Drag-and-Drop Reorder Antrean Musik (v8.0)."""
+        """Drag-and-Drop Reorder Antrean Musik (v1.5.1)."""
         _require_guild_session(request, guild_id=guild_id, require_admin=False)
         body = await request.json()
         try:
@@ -3068,7 +2919,7 @@ def create_fastapi_app():
             raise HTTPException(status_code=400, detail="Indeks antrean harus >= 0.")
         st = queue_service.reorder_item(guild_id, from_idx, to_idx)
         try:
-            await broadcast_guild_state(guild_id)
+            await _broadcast_guild_state(guild_id)
         except Exception:
             pass
         return {"ok": True, "queue_length": len(st.queue)}
@@ -3771,53 +3622,6 @@ def create_fastapi_app():
     # =========================================================================
     if (STATIC_DIR / "assets").exists():
         app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
-
-    @app.get("/")
-    async def serve_root_redirect(request: Request):
-        st_tok = request.query_params.get("session_token")
-        if st_tok:
-            return RedirectResponse(url=f"/console?session_token={urllib.parse.quote(st_tok)}", status_code=302)
-        return RedirectResponse(url="/home", status_code=302)
-
-    @app.get("/home")
-    @app.get("/home/")
-    async def serve_landing_page():
-        no_cache_headers = {
-            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-            "Pragma": "no-cache",
-            "Expires": "0",
-        }
-        home_html = STATIC_DIR / "home.html"
-        if home_html.exists():
-            return HTMLResponse(home_html.read_text(encoding="utf-8", errors="ignore"), headers=no_cache_headers)
-        return RedirectResponse(url="/console", status_code=302)
-
-
-    @app.get("/commands")
-    @app.get("/commands/")
-    async def serve_commands_catalog():
-        no_cache_headers = {
-            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-            "Pragma": "no-cache",
-            "Expires": "0",
-        }
-        cmd_html = STATIC_DIR / "commands.html"
-        if cmd_html.exists():
-            return HTMLResponse(cmd_html.read_text(encoding="utf-8", errors="ignore"), headers=no_cache_headers)
-        return RedirectResponse(url="/home", status_code=302)
-
-    @app.get("/console")
-    @app.get("/console/")
-    async def serve_web_console():
-        no_cache_headers = {
-            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-            "Pragma": "no-cache",
-            "Expires": "0",
-        }
-        index_html = STATIC_DIR / "index.html"
-        if index_html.exists():
-            return HTMLResponse(index_html.read_text(encoding="utf-8", errors="ignore"), headers=no_cache_headers)
-        return JSONResponse({"status": "Athenaa API Running"})
 
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):

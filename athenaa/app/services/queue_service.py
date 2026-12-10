@@ -665,7 +665,7 @@ class QueueService:
         return target
 
     def reorder_item(self, guild_id: str, from_index: int, to_index: int) -> GuildQueueState:
-        """Memindahkan posisi lagu di antrean untuk fitur Drag-and-Drop Web Console (v8.0)."""
+        """Memindahkan posisi lagu di antrean untuk fitur Drag-and-Drop Web Console (v1.5.1)."""
         state = self.get_state(guild_id)
         q_len = len(state.queue)
         if q_len < 2:
