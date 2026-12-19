@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="id" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Athenaa : Discord Audio Engine &amp; Server Console</title>
+    <meta name="description" content="Bot Discord musik anti-lag dengan unduhan lokal penuh, Web Console real-time, DSP audio filter, lirik sinkron, Game Tebak Lagu, dan asisten AI @Athena." />
+    <meta name="theme-color" content="#4C2365" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --plum: #4C2365;
+        --amethyst: #7F5D99;
+        --lavender: #9E7EB5;
+        --lilac: #C4A4DA;
+        --bg: #08060C;
+        --bg-elev: #110D18;
+        --bg-card: rgba(20, 15, 29, 0.78);
+        --border: rgba(196, 164, 218, 0.14);
+        --border-hi: rgba(196, 164, 218, 0.34);
+        --ink-1: #F6F2FA;
+        --ink-2: #B7AAC4;
+        --ink-3: #9D8FB0;
+        --font-display: 'Outfit', sans-serif;
+        --font-sans: 'Plus Jakarta Sans', sans-serif;
+        --font-mono: 'JetBrains Mono', monospace;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+      html { background: var(--bg); color: var(--ink-1); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; scrollbar-gutter: stable; }
+      ::selection { background: rgba(158, 126, 181, 0.35); color: var(--ink-1); }
+      ::-webkit-scrollbar { width: 6px; height: 6px; }
+      ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: rgba(158, 126, 181, 0.34); border-radius: 999px; }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(196, 164, 218, 0.58); }
+      @supports not selector(::-webkit-scrollbar) {
+        * { scrollbar-width: thin; scrollbar-color: rgba(158, 126, 181, 0.34) transparent; }
+      }
+      @view-transition { navigation: auto; }
+      @keyframes vtFadeOut { from { opacity: 1; } to { opacity: 0; } }
+      @keyframes vtFadeIn { from { opacity: 0; } to { opacity: 1; } }
+      ::view-transition-old(root) { animation: 170ms cubic-bezier(0.4, 0, 1, 1) both vtFadeOut; }
+      ::view-transition-new(root) { animation: 240ms cubic-bezier(0.22, 1, 0.36, 1) both vtFadeIn; }
+      body { overflow-x: hidden; background: radial-gradient(900px 520px at 50% -120px, rgba(76, 35, 101, 0.42), transparent 70%), var(--bg); }
+      a { color: inherit; text-decoration: none; }
+      :focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+
+      .wrap { width: min(1160px, 92vw); margin: 0 auto; }
+
+      /* Sticky Glass Topbar */
+      .nav {
+        position: sticky; top: 0; z-index: 40;
+        backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+        background: rgba(8, 6, 12, 0.94);
+        border-bottom: 1px solid var(--border);
+      }
+      .nav-inner {
+        display: flex; align-items: center; justify-content: space-between;
+        height: 68px; gap: 16px;
+      }
+      .brand { display: inline-flex; align-items: center; gap: 11px; min-height: 44px; font-family: var(--font-display); font-weight: 700; font-size: 18px; line-height: 1.2; letter-spacing: -0.02em; color: var(--ink-1); }
+      .brand img { width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--border-hi); object-fit: cover; }
+      .nav-links { display: flex; align-items: center; gap: 24px; font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--ink-2); }
+      .nav-links a { position: relative; display: inline-flex; align-items: center; min-height: 44px; transition: color 160ms ease; }
+      .nav-links a:hover { color: var(--ink-1); }
+      .nav-links a.active { color: var(--lilac); }
+      .nav-links a.active::after {
+        content: ""; position: absolute; left: 0; right: 0; bottom: 6px;
+        height: 2px; border-radius: 999px; background: var(--lilac);
+      }
+      .nav-cta { display: flex; align-items: center; gap: 10px; }
+      .mobile-nav {
+        display: none;
+        flex-wrap: wrap;
+        border-top: 1px solid var(--border);
+        padding: 6px 0;
+        gap: 4px;
+      }
+      .mobile-nav a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 9px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        color: var(--ink-2);
+        white-space: nowrap;
+      }
+      .mobile-nav a:hover { color: var(--ink-1); background: rgba(196, 164, 218, 0.1); }
+
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+        min-height: 44px; padding: 0 20px; border-radius: 11px;
+        font-family: var(--font-sans); font-size: 13.5px; font-weight: 600;
+        cursor: pointer; border: 1px solid transparent;
+        transition: transform 180ms var(--ease), box-shadow 220ms var(--ease), border-color 180ms ease, background-color 180ms ease;
+      }
+      .btn:active { transform: scale(0.96); }
+      .btn-primary {
+        background: linear-gradient(135deg, var(--plum), var(--amethyst));
+        color: #fff; border-color: rgba(196, 164, 218, 0.35);
+        box-shadow: 0 10px 28px -10px rgba(127, 93, 153, 0.7);
+      }
+      .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 14px 34px -10px rgba(158, 126, 181, 0.85); }
+      .btn-ghost {
+        background: rgba(196, 164, 218, 0.06); color: var(--ink-1); border-color: var(--border);
+      }
+      .btn-ghost:hover { transform: translateY(-2px); border-color: var(--border-hi); background: rgba(196, 164, 218, 0.12); }
+
+      /* Split-Word GSAP Containers */
+      .word-mask { display: inline-block; overflow: hidden; vertical-align: bottom; padding-bottom: 0.06em; margin-right: 0.24em; }
+      .word-inner { display: inline-block; will-change: transform, opacity; }
+
+      /* Hero */
+      .hero { padding: clamp(64px, 10vw, 118px) 0 56px; position: relative; }
+      .hero-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 44px; align-items: center; }
+      .eyebrow {
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 6px 13px; border-radius: 999px;
+        background: rgba(127, 93, 153, 0.14); border: 1px solid var(--border-hi);
+        font-family: var(--font-mono); font-size: 11.5px; color: var(--lilac);
+        margin-bottom: 22px;
+      }
+      .dot-live { width: 8px; height: 8px; border-radius: 50%; background: #34D399; }
+      .hero h1 {
+        font-family: var(--font-display); font-size: clamp(38px, 5.4vw, 64px);
+        line-height: 1.06; letter-spacing: -0.03em; font-weight: 800; color: var(--ink-1);
+      }
+      .hero h1 .accent { color: var(--lilac); }
+      .hero p {
+        margin-top: 20px; font-size: clamp(15px, 1.5vw, 17px); line-height: 1.68;
+        color: var(--ink-2); max-width: 540px;
+      }
+      .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+
+      /* Preview Now Playing Mockup Card */
+      .preview-card {
+        background: var(--bg-card); border: 1px solid var(--border-hi);
+        border-radius: 20px; padding: 22px;
+        box-shadow: 0 30px 70px -24px rgba(76, 35, 101, 0.65);
+        position: relative; overflow: hidden;
+      }
+      .preview-card::before {
+        content: ""; position: absolute; inset: -40% -20% auto auto; width: 260px; height: 260px;
+        background: radial-gradient(circle, rgba(158, 126, 181, 0.25), transparent 68%);
+        pointer-events: none;
+      }
+      .preview-top { display: flex; justify-content: space-between; align-items: center; font-family: var(--font-mono); font-size: 11px; color: var(--lilac); margin-bottom: 16px; }
+      .preview-track { display: flex; gap: 15px; align-items: center; }
+      .preview-art {
+        width: 68px; height: 68px; border-radius: 14px; flex-shrink: 0;
+        background: linear-gradient(135deg, var(--plum), var(--lavender));
+        display: grid; place-items: center; border: 1px solid rgba(196, 164, 218, 0.4);
+      }
+      .preview-title { font-family: var(--font-display); font-size: 19px; font-weight: 700; }
+      .preview-artist { font-size: 13px; color: var(--ink-2); margin-top: 3px; }
+      .preview-bar-wrap { margin-top: 18px; }
+      .preview-bar-track { height: 6px; border-radius: 999px; background: rgba(196, 164, 218, 0.14); overflow: hidden; }
+      .preview-bar-fill { width: 62%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--amethyst), var(--lilac)); }
+      .preview-times { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); margin-top: 7px; }
+
+      /* Mini Ambient Visualizer in Preview (GPU scaleY bars, never flat dots!) */
+      .viz-bars { display: flex; align-items: flex-end; gap: 4px; height: 44px; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--border); }
+      .viz-bars span {
+        flex: 1; height: 32px; border-radius: 999px; transform-origin: bottom center;
+        background: linear-gradient(180deg, var(--lilac) 0%, var(--amethyst) 55%, var(--plum) 100%);
+        animation: homeViz 0.95s cubic-bezier(0.4, 0, 0.2, 1) infinite alternate;
+        will-change: transform, opacity;
+      }
+      .viz-bars.is-paused span { animation-play-state: paused; }
+      .viz-ctrl-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+      .viz-toggle {
+        display: inline-flex; align-items: center; justify-content: center;
+        min-height: 44px; padding: 0 14px; border-radius: 9px;
+        background: rgba(196, 164, 218, 0.08); border: 1px solid var(--border);
+        color: var(--ink-2); font-family: var(--font-mono); font-size: 11.5px; cursor: pointer;
+      }
+      .viz-toggle:hover { color: var(--ink-1); border-color: var(--border-hi); }
+      @keyframes homeViz {
+        0% { transform: scaleY(0.24); opacity: 0.55; }
+        50% { transform: scaleY(0.72); opacity: 0.9; }
+        100% { transform: scaleY(1.0); opacity: 1; }
+      }
+      /* Native Scroll-Reveal Fallback (100% immune to ad-blockers / Brave Shields) */
+      .word-inner.is-hidden { opacity: 0; transform: translateY(112%); }
+      .word-inner.is-visible { opacity: 1; transform: translateY(0); transition: transform 680ms var(--ease), opacity 540ms ease; }
+      .reveal-card.is-hidden { opacity: 0; transform: translateY(28px) scale(0.975); }
+      .reveal-card.is-visible { opacity: 1; transform: translateY(0) scale(1); transition: transform 640ms var(--ease), opacity 540ms ease; }
+      .reveal-fade.is-hidden { opacity: 0; transform: translateY(16px); }
+      .reveal-fade.is-visible { opacity: 1; transform: translateY(0); transition: transform 580ms var(--ease), opacity 520ms ease; }
+
+      /* Live Stats Strip */
+      .stats-strip {
+        margin: 24px 0 72px;
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+      }
+      .stat-box {
+        background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px;
+        padding: 20px 22px;
+        transition: transform 240ms var(--ease), border-color 240ms ease;
+      }
+      .stat-box:hover { transform: translateY(-3px); border-color: var(--border-hi); }
+      .stat-val { font-family: var(--font-display); font-size: clamp(24px, 3vw, 34px); font-weight: 800; color: var(--ink-1); }
+      .stat-lbl { font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+
+      /* Sections */
+      .section { padding: clamp(54px, 8vw, 96px) 0; }
+      .sec-head { max-width: 640px; margin-bottom: 36px; }
+      .sec-kicker { font-family: var(--font-mono); font-size: 11.5px; color: var(--lilac); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 10px; }
+      .sec-title { font-family: var(--font-display); font-size: clamp(28px, 4vw, 44px); font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; }
+      .sec-sub { margin-top: 12px; font-size: 15px; line-height: 1.65; color: var(--ink-2); }
+
+      .feat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+      .feat-card {
+        background: var(--bg-card); border: 1px solid var(--border); border-radius: 18px;
+        padding: 26px;
+        transition: transform 260ms var(--ease), border-color 260ms ease, box-shadow 260ms ease;
+      }
+      .feat-card:hover {
+        transform: translateY(-4px); border-color: var(--border-hi);
+        box-shadow: 0 20px 44px -24px rgba(127, 93, 153, 0.55);
+      }
+      .feat-tag {
+        display: inline-block; font-family: var(--font-mono); font-size: 11px; color: var(--lilac);
+        background: rgba(76, 35, 101, 0.45); border: 1px solid var(--border-hi);
+        padding: 4px 10px; border-radius: 8px; margin-bottom: 14px;
+      }
+      .feat-card h3 { font-family: var(--font-display); font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+      .feat-card p { font-size: 14px; line-height: 1.65; color: var(--ink-2); }
+
+      /* Commands Grid */
+      .cmd-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+      .cmd-card {
+        background: var(--bg-elev); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+        transition: transform 220ms var(--ease), border-color 220ms ease;
+      }
+      .cmd-card:hover { transform: translateY(-3px); border-color: var(--border-hi); }
+      .cmd-code { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--lilac); }
+      .cmd-desc { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin-top: 8px; }
+
+      /* Closing CTA */
+      .cta-box {
+        margin: 32px 0 80px; padding: clamp(34px, 6vw, 58px);
+        border-radius: 24px; text-align: center;
+        background: linear-gradient(145deg, rgba(76, 35, 101, 0.55), rgba(17, 13, 24, 0.92));
+        border: 1px solid var(--border-hi);
+      }
+      .cta-box h2 { font-family: var(--font-display); font-size: clamp(26px, 4vw, 42px); font-weight: 800; letter-spacing: -0.02em; }
+      .cta-box p { margin: 12px auto 0; max-width: 520px; color: var(--ink-2); font-size: 15px; line-height: 1.6; }
+      .cta-box .hero-actions { justify-content: center; }
+
+      footer {
+        border-top: 1px solid var(--border); padding: 28px 0 40px;
+        display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+        font-size: 12.5px; color: var(--ink-3);
+      }
+
+      @media (max-width: 900px) {
+        .hero-grid { grid-template-columns: 1fr; }
+        .stats-strip { grid-template-columns: repeat(2, 1fr); }
+        .feat-grid, .cmd-grid { grid-template-columns: 1fr; }
+        .nav-links { display: none; }
+        .mobile-nav { display: flex; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .viz-bars span { animation: none; height: 55%; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a href="/home" class="brand">
+          <img src="/logo.png" alt="Athenaa" width="32" height="32" fetchpriority="high" onerror="this.style.display='none'" />
+          <span>Athenaa</span>
+        </a>
+        <nav class="nav-links" aria-label="Navigasi Landing Page">
+          <a href="#fitur" class="active">Fitur Unggulan</a>
+          <a href="/commands">Commands</a>
+          <a href="/console">Web Console</a>
+          <a href="/crypto">Kripto</a>
+        </nav>
+        <div class="nav-cta">
+          <a href="/console" class="btn btn-ghost">Buka Console</a>
+          <a href="/invite" target="_blank" rel="noopener noreferrer" class="btn btn-primary">+ Undang Bot</a>
+        </div>
+      </div>
+      <nav class="wrap mobile-nav" aria-label="Navigasi Mobile">
+        <a href="#fitur">Fitur Unggulan</a>
+        <a href="/commands">Commands</a>
+        <a href="/console">Web Console</a>
+        <a href="/crypto">Kripto</a>
+      </nav>
+    </header>
+
+    <main>
+      <!-- HERO -->
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div>
+            <div class="eyebrow">
+              <span class="dot-live" id="pub-status-dot"></span>
+              <span id="pub-status-text">Athenaa v1.6 · Audio Engine Online</span>
+            </div>
+            <h1 data-split-words>Audio Discord <span class="accent">Jernih</span> Tanpa Patah-Patah.</h1>
+            <p class="reveal-fade">
+              Athenaa mengunduh audio secara penuh ke disk lokal sebelum diputar, menyinkronkan lirik otomatis, dan menyediakan Web Console real-time bergaya minimalis untuk seluruh server Discord kamu.
+            </p>
+            <div class="hero-actions reveal-fade">
+              <a href="/invite" target="_blank" rel="noopener noreferrer" class="btn btn-primary">+ Undang Athenaa ke Server</a>
+              <a href="/console" class="btn btn-ghost">Buka Web Console &rarr;</a>
+            </div>
+          </div>
+
+          <div class="preview-card reveal-card">
+            <div class="preview-top">
+              <span>STUDIO VOICE · LIVE MONITOR</span>
+              <span>OPUS 128 KBPS</span>
+            </div>
+            <div class="preview-track">
+              <div class="preview-art" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </div>
+              <div>
+                <div class="preview-title">Multo</div>
+                <div class="preview-artist">Cup of Joe · YouTube Music Direct</div>
+              </div>
+            </div>
+            <div class="preview-bar-wrap">
+              <div class="preview-bar-track"><div class="preview-bar-fill"></div></div>
+              <div class="preview-times"><span>02:29</span><span>62% · 04:01</span></div>
+            </div>
+            <div class="viz-bars" aria-hidden="true" id="home-viz-bars"></div>
+            <div class="viz-ctrl-row">
+              <button type="button" class="viz-toggle" id="viz-toggle-btn" aria-pressed="false">Jeda Visualizer</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- LIVE STATS -->
+      <section class="wrap">
+        <div class="stats-strip">
+          <div class="stat-box reveal-card">
+            <div class="stat-val" id="stat-servers">0</div>
+            <div class="stat-lbl">Server Discord Terhubung</div>
+          </div>
+          <div class="stat-box reveal-card">
+            <div class="stat-val" id="stat-plays">0</div>
+            <div class="stat-lbl">Total Lagu Diputar</div>
+          </div>
+          <div class="stat-box reveal-card">
+            <div class="stat-val" id="stat-voices">0</div>
+            <div class="stat-lbl">Sesi Voice Aktif</div>
+          </div>
+          <div class="stat-box reveal-card">
+            <div class="stat-val" id="stat-ping">Stabil</div>
+            <div class="stat-lbl">Latensi Gateway</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FEATURES -->
+      <section class="section" id="fitur">
+        <div class="wrap">
+          <div class="sec-head">
+            <div class="sec-kicker">Arsitektur v1.6</div>
+            <h2 class="sec-title" data-split-words>Dirancang untuk Kelancaran Multi-Server.</h2>
+            <p class="sec-sub reveal-fade">
+              Setiap bagian dibangun dari nol agar pemutaran audio tetap mulus meski dipakai bersamaan di banyak server Discord.
+            </p>
+          </div>
+          <div class="feat-grid">
+            <article class="feat-card reveal-card">
+              <span class="feat-tag">FAST CHUNKED AUDIO</span>
+              <h3>Unduhan Lokal Cepat &amp; Jalur Ganda</h3>
+              <p>Lagu diunduh penuh lewat HTTP Range chunked langsung dari CDN tanpa memanggil extractor dua kali, dengan pemisahan jalur lagu pendek &amp; panjang agar multi-server tetap mulus.</p>
+            </article>
+            <article class="feat-card reveal-card">
+              <span class="feat-tag">REAL-TIME WEB CONSOLE</span>
+              <h3>Kontrol DSP, Drag-and-Drop &amp; Lirik Sinkron</h3>
+              <p>Geser urutan antrean langsung dari browser, nikmati Ambient Visualizer, lirik auto-scroll ala Apple Music, serta Server Music Wrapped tanpa reload halaman.</p>
+            </article>
+            <article class="feat-card reveal-card">
+              <span class="feat-tag">VOICE QUIZ + RPG EXP</span>
+              <h3>Game Tebak Lagu &amp; Leaderboard Server</h3>
+              <p>Mainkan /tebaklagu langsung di Voice Channel bersama teman server, penjawab tercepat langsung meraih bonus +35 EXP yang tercatat di Leaderboard RPG.</p>
+            </article>
+            <article class="feat-card reveal-card">
+              <span class="feat-tag">AI &amp; SMART AUTOMATION</span>
+              <h3>Natural Reminder @Athena &amp; Mode 24/7</h3>
+              <p>Cukup ketik "@Athena ingetin besok jam 8 pagi praktikum" untuk pengingat otomatis WIB, dilengkapi AutoMod, tugas Waskita, dan opsi Smart Auto-Leave per server.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMANDS -->
+      <section class="section" id="perintah">
+        <div class="wrap">
+          <div class="sec-head">
+            <div class="sec-kicker">Siap Pakai</div>
+            <h2 class="sec-title" data-split-words>Perintah Favorit di Discord.</h2>
+          </div>
+          <div class="cmd-grid">
+            <div class="cmd-card reveal-card">
+              <div class="cmd-code">/play &lt;judul / link&gt;</div>
+              <div class="cmd-desc">Memutar lagu versi resmi YouTube Music / Spotify lengkap dengan progress bar live &amp; auto-hapus saat lagu selesai.</div>
+            </div>
+            <div class="cmd-card reveal-card">
+              <div class="cmd-code">/tebaklagu [ronde]</div>
+              <div class="cmd-desc">Memulai kuis tebak lagu interaktif di Voice Channel dengan hadiah +35 EXP RPG tiap ronde.</div>
+            </div>
+            <div class="cmd-card reveal-card">
+              <div class="cmd-code">/wrapped</div>
+              <div class="cmd-desc">Menampilkan Server Music Wrapped: lagu terpopuler, top artis, dan top DJ di server kamu.</div>
+            </div>
+            <div class="cmd-card reveal-card">
+              <div class="cmd-code">@Athena ingetin ...</div>
+              <div class="cmd-desc">Menyimpan pengingat bahasa natural ("10 menit lagi" atau "besok jam 8 pagi") lalu ping tepat waktu.</div>
+            </div>
+            <div class="cmd-card reveal-card">
+              <div class="cmd-code">/reminders</div>
+              <div class="cmd-desc">Melihat daftar seluruh pengingat pribadimu yang masih aktif di server.</div>
+            </div>
+            <div class="cmd-card reveal-card">
+              <div class="cmd-code">/nowplaying</div>
+              <div class="cmd-desc">Menampilkan panel kendali musik dengan tombol Jeda, Skip, Loop, Lirik, dan tautan Web Console.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLOSING CTA -->
+      <section class="wrap">
+        <div class="cta-box reveal-card">
+          <h2 data-split-words>Siap Membawa Athenaa ke Server Kamu?</h2>
+          <p>Undang bot dalam satu klik atau langsung buka Web Console untuk mengatur musik dan server secara real-time.</p>
+          <div class="hero-actions">
+            <a href="/invite" target="_blank" rel="noopener noreferrer" class="btn btn-primary">+ Undang Bot Sekarang</a>
+            <a href="/console" class="btn btn-ghost">Masuk ke Web Console</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <span>&copy; 2026 Athenaa Studio Console · Obsidian Amethyst v1.6</span>
+      <span><a href="/console" style="color:var(--lilac);">Buka Web Console</a> · <a href="/invite" target="_blank" rel="noopener noreferrer">Undang Bot</a></span>
+    </footer>
+
+    <!-- GSAP + ScrollTrigger (cdnjs) & Lenis Smooth Scroll + Bulletproof Native Scroll Engine -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"></script>
+    <script>
+      (function () {
+        // 1. Render varied ambient visualizer bars in preview card
+        const viz = document.getElementById('home-viz-bars');
+        if (viz && !viz.childElementCount) {
+          for (let i = 0; i < 24; i++) {
+            const b = document.createElement('span');
+            b.style.animationDelay = ((i * 0.065) % 0.9).toFixed(2) + 's';
+            b.style.animationDuration = (0.68 + (i % 5) * 0.14).toFixed(2) + 's';
+            viz.appendChild(b);
+          }
+        }
+
+        const vizBtn = document.getElementById('viz-toggle-btn');
+        if (vizBtn && viz) {
+          vizBtn.addEventListener('click', () => {
+            const paused = viz.classList.toggle('is-paused');
+            vizBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+            vizBtn.textContent = paused ? 'Putar Visualizer' : 'Jeda Visualizer';
+          });
+        }
+        fetch('/api/public/stats')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!d) return;
+            const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+            set('stat-servers', Number(d.servers || 0).toLocaleString('id-ID'));
+            set('stat-plays', Number(d.total_plays || 0).toLocaleString('id-ID'));
+            set('stat-voices', Number(d.active_voices || 0).toLocaleString('id-ID'));
+            set('stat-ping', d.ping_ms ? d.ping_ms + ' ms' : 'Stabil');
+            const stText = document.getElementById('pub-status-text');
+            if (stText) stText.textContent = d.online ? 'Athenaa v1.6 · Audio Engine Online' : 'Athenaa v1.6 · Standby';
+          })
+          .catch(() => {});
+
+        // 3. Split-word DOM preparation for all headings
+        document.querySelectorAll('[data-split-words]').forEach((el) => {
+          const walk = (node) => {
+            if (node.nodeType === 3) {
+              const frag = document.createDocumentFragment();
+              node.textContent.split(/(\s+)/).forEach((part) => {
+                if (!part) return;
+                if (/^\s+$/.test(part)) {
+                  frag.appendChild(document.createTextNode(' '));
+                } else {
+                  const mask = document.createElement('span');
+                  mask.className = 'word-mask';
+                  const inner = document.createElement('span');
+                  inner.className = 'word-inner';
+                  inner.textContent = part;
+                  mask.appendChild(inner);
+                  frag.appendChild(mask);
+                }
+              });
+              node.parentNode.replaceChild(frag, node);
+            } else if (node.nodeType === 1) {
+              Array.from(node.childNodes).forEach(walk);
+            }
+          };
+          walk(el);
+        });
+
+        // 4. Initialize Lenis Smooth Scroll (if loaded)
+        if (typeof window.Lenis === 'function') {
+          try {
+            const lenis = new window.Lenis({ duration: 1.1, smoothWheel: true, lerp: 0.09 });
+            const raf = (t) => { lenis.raf(t); requestAnimationFrame(raf); };
+            requestAnimationFrame(raf);
+            if (window.gsap && window.ScrollTrigger) {
+              lenis.on('scroll', window.ScrollTrigger.update);
+            }
+          } catch {}
+        } else {
+          document.documentElement.style.scrollBehavior = 'smooth';
+        }
+
+        // 5. GSAP + ScrollTrigger (primary) OR Native IntersectionObserver (guaranteed fallback)
+        if (window.gsap && window.ScrollTrigger) {
+          window.gsap.registerPlugin(window.ScrollTrigger);
+
+          document.querySelectorAll('[data-split-words]').forEach((heading, idx) => {
+            const words = heading.querySelectorAll('.word-inner');
+            if (!words.length) return;
+            const cfg = {
+              yPercent: 115,
+              opacity: 0,
+              duration: 0.78,
+              stagger: 0.065,
+              ease: 'power3.out',
+            };
+            if (idx > 0) {
+              cfg.scrollTrigger = { trigger: heading, start: 'top 86%', once: true };
+            }
+            window.gsap.from(words, cfg);
+          });
+
+          window.gsap.utils.toArray('.reveal-fade').forEach((el, idx) => {
+            const cfg = { y: 18, opacity: 0, duration: 0.65, delay: idx === 0 ? 0.18 : 0.08, ease: 'power2.out' };
+            if (idx > 1) cfg.scrollTrigger = { trigger: el, start: 'top 88%', once: true };
+            window.gsap.from(el, cfg);
+          });
+
+          window.gsap.utils.toArray('.reveal-card').forEach((card, i) => {
+            window.gsap.from(card, {
+              y: 28,
+              scale: 0.975,
+              opacity: 0,
+              duration: 0.68,
+              delay: (i % 4) * 0.075,
+              ease: 'power3.out',
+              scrollTrigger: { trigger: card, start: 'top 88%', once: true },
+            });
+          });
+        } else if ('IntersectionObserver' in window) {
+          // Guaranteed Native Scroll Reveal Fallback (immune to Brave Shields / offline CDN)
+          document.querySelectorAll('.word-inner, .reveal-card, .reveal-fade').forEach((n) => n.classList.add('is-hidden'));
+          const io = new IntersectionObserver(
+            (entries) => {
+              entries.forEach((entry) => {
+                if (!entry.isIntersecting) return;
+                const el = entry.target;
+                if (el.hasAttribute('data-split-words')) {
+                  el.querySelectorAll('.word-inner').forEach((w, i) => {
+                    w.style.transitionDelay = (i * 58) + 'ms';
+                    w.classList.remove('is-hidden');
+                    w.classList.add('is-visible');
+                  });
+                } else {
+                  el.classList.remove('is-hidden');
+                  el.classList.add('is-visible');
+                }
+                io.unobserve(el);
+              });
+            },
+            { threshold: 0.12 }
+          );
+          document.querySelectorAll('[data-split-words], .reveal-card, .reveal-fade').forEach((el) => io.observe(el));
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="id" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Athenaa : Katalog Perintah All-in-One</title>
+    <meta name="description" content="Jelajahi seluruh 160 perintah Discord Athenaa: Musik, Utility, Dev, Fun, Games, Social, Info & AI lengkap dengan Command Builder." />
+    <meta name="theme-color" content="#4C2365" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --plum: #4C2365;
+        --amethyst: #7F5D99;
+        --lavender: #9E7EB5;
+        --lilac: #C4A4DA;
+        --bg: #08060C;
+        --bg-elev: #110D18;
+        --bg-card: rgba(20, 15, 29, 0.84);
+        --border: rgba(196, 164, 218, 0.14);
+        --border-hi: rgba(196, 164, 218, 0.36);
+        --ink-1: #F6F2FA;
+        --ink-2: #B7AAC4;
+        --ink-3: #9D8FB0;
+        --font-display: 'Outfit', sans-serif;
+        --font-sans: 'Plus Jakarta Sans', sans-serif;
+        --font-mono: 'JetBrains Mono', monospace;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+      html { background: var(--bg); color: var(--ink-1); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; scrollbar-gutter: stable; }
+      ::selection { background: rgba(158, 126, 181, 0.35); color: var(--ink-1); }
+      ::-webkit-scrollbar { width: 6px; height: 6px; }
+      ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: rgba(158, 126, 181, 0.34); border-radius: 999px; }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(196, 164, 218, 0.58); }
+      @supports not selector(::-webkit-scrollbar) {
+        * { scrollbar-width: thin; scrollbar-color: rgba(158, 126, 181, 0.34) transparent; }
+      }
+      @view-transition { navigation: auto; }
+      @keyframes vtFadeOut { from { opacity: 1; } to { opacity: 0; } }
+      @keyframes vtFadeIn { from { opacity: 0; } to { opacity: 1; } }
+      ::view-transition-old(root) { animation: 170ms cubic-bezier(0.4, 0, 1, 1) both vtFadeOut; }
+      ::view-transition-new(root) { animation: 240ms cubic-bezier(0.22, 1, 0.36, 1) both vtFadeIn; }
+      body {
+        min-height: 100vh;
+        overflow-x: hidden;
+        background:
+          radial-gradient(900px 520px at 50% -120px, rgba(76, 35, 101, 0.42), transparent 70%),
+          var(--bg);
+      }
+      a { color: inherit; text-decoration: none; }
+      :focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+      .wrap { width: min(1160px, 92vw); margin: 0 auto; }
+
+      /* Topbar */
+      .nav {
+        position: sticky; top: 0; z-index: 40;
+        backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+        background: rgba(8, 6, 12, 0.94);
+        border-bottom: 1px solid var(--border);
+      }
+      .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 68px; gap: 16px; }
+      .brand { display: inline-flex; align-items: center; gap: 11px; min-height: 44px; font-family: var(--font-display); font-weight: 700; font-size: 18px; line-height: 1.2; letter-spacing: -0.02em; color: var(--ink-1); }
+      .brand img { width: 32px; height: 32px; border-radius: 9px; border: 1px solid rgba(196, 164, 218, 0.34); object-fit: cover; }
+      .nav-links { display: flex; align-items: center; gap: 24px; font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--ink-2); }
+      .nav-links a { position: relative; display: inline-flex; align-items: center; min-height: 44px; transition: color 160ms ease; }
+      .nav-links a.active { color: var(--lilac); }
+      .nav-links a.active::after {
+        content: ""; position: absolute; left: 0; right: 0; bottom: 6px;
+        height: 2px; border-radius: 999px; background: var(--lilac);
+      }
+      .nav-links a:hover { color: var(--ink-1); }
+      .nav-cta { display: flex; align-items: center; gap: 10px; }
+
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+        min-height: 44px; padding: 0 20px; border-radius: 11px;
+        font-family: var(--font-sans); font-size: 13.5px; font-weight: 600;
+        cursor: pointer; border: 1px solid var(--border); background: rgba(196, 164, 218, 0.06); color: var(--ink-1);
+        transition: transform 180ms var(--ease), border-color 180ms ease, background-color 180ms ease, box-shadow 220ms var(--ease);
+      }
+      .btn:hover { transform: translateY(-2px); border-color: var(--border-hi); background: rgba(196, 164, 218, 0.12); }
+      .btn:active { transform: scale(0.96); }
+      .btn-primary {
+        background: linear-gradient(135deg, var(--plum), var(--amethyst));
+        border-color: rgba(196, 164, 218, 0.35); color: #fff;
+        box-shadow: 0 10px 28px -10px rgba(127, 93, 153, 0.7);
+      }
+      .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 14px 34px -10px rgba(158, 126, 181, 0.85); }
+
+      /* Split-Word GSAP / Motion Mask */
+      .word-mask { display: inline-block; overflow: hidden; vertical-align: bottom; padding-bottom: 0.06em; margin-right: 0.22em; }
+      .word-inner { display: inline-block; will-change: transform, opacity; }
+      .word-inner.is-hidden { opacity: 0; transform: translateY(112%); }
+      .word-inner.is-visible { opacity: 1; transform: translateY(0); transition: transform 680ms var(--ease), opacity 520ms ease; }
+
+      /* Header + Search */
+      .hero { padding: 42px 0 24px; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 18px; }
+      .hero h1 { font-family: var(--font-display); font-size: clamp(28px, 4vw, 44px); font-weight: 800; letter-spacing: -0.025em; }
+      .hero p { font-size: 14.5px; color: var(--ink-2); margin-top: 8px; max-width: 600px; line-height: 1.6; }
+      .search-box {
+        display: flex; align-items: center; gap: 10px;
+        width: min(390px, 100%); padding: 0 14px; height: 44px; border-radius: 12px;
+        background: var(--bg-elev); border: 1px solid var(--border);
+        transition: border-color 180ms ease, box-shadow 220ms var(--ease), transform 180ms var(--ease);
+      }
+      .search-box:focus-within { border-color: var(--lilac); box-shadow: 0 0 0 3px rgba(158, 126, 181, 0.22); transform: translateY(-1px); }
+      .search-box input {
+        flex: 1; background: transparent; border: none; outline: none;
+        color: var(--ink-1); font-size: 13.5px; font-family: var(--font-sans);
+      }
+      .kbd { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); background: rgba(196, 164, 218, 0.08); padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); }
+
+      /* Category Tabs */
+      .cat-bar { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 14px; }
+      .cat-pill {
+        display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+        min-height: 44px; padding: 9px 14px; border-radius: 11px;
+        background: var(--bg-elev); border: 1px solid var(--border);
+        color: var(--ink-2); font-size: 13px; font-weight: 600; cursor: pointer;
+        transition: transform 180ms var(--ease), border-color 180ms ease, background-color 180ms ease, color 180ms ease, box-shadow 200ms var(--ease);
+      }
+      .cat-pill:hover { border-color: var(--border-hi); color: var(--ink-1); transform: translateY(-2px); }
+      .cat-pill:active { transform: scale(0.96); }
+      .cat-pill.active {
+        background: linear-gradient(135deg, rgba(76, 35, 101, 0.88), rgba(127, 93, 153, 0.72));
+        border-color: var(--lilac); color: #fff;
+        box-shadow: 0 8px 20px -10px rgba(196, 164, 218, 0.6);
+      }
+      .cat-count { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.12); }
+
+      /* Filter Toolbar */
+      .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+      .filter-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+      .chip {
+        display: inline-flex; align-items: center; min-height: 44px;
+        padding: 7px 15px; border-radius: 999px; font-size: 12px; font-weight: 600;
+        background: rgba(196, 164, 218, 0.05); border: 1px solid var(--border); color: var(--ink-2);
+        cursor: pointer; transition: transform 160ms var(--ease), all 180ms ease;
+      }
+      .chip:hover { transform: translateY(-1px); border-color: var(--border-hi); color: var(--ink-1); }
+      .chip:active { transform: scale(0.96); }
+      .chip.active { background: rgba(158, 126, 181, 0.24); border-color: var(--lilac); color: var(--lilac); }
+      .meta-count { font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); }
+
+      /* Command Cards Grid + Scroll Reveal Motion */
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding-bottom: 72px; }
+      .card {
+        display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+        background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px; padding: 18px;
+        transition:
+          transform 260ms var(--ease),
+          border-color 220ms ease,
+          box-shadow 260ms var(--ease),
+          opacity 420ms ease;
+        will-change: transform, opacity;
+      }
+      .card.scroll-hidden { opacity: 0; transform: translateY(28px) scale(0.965); }
+      .card.scroll-visible { opacity: 1; transform: translateY(0) scale(1); }
+      .card:hover {
+        transform: translateY(-4px) scale(1.008);
+        border-color: var(--border-hi);
+        box-shadow: 0 18px 38px -18px rgba(127, 93, 153, 0.65), 0 0 0 1px rgba(196, 164, 218, 0.16);
+      }
+
+      .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .card-cat { font-family: var(--font-mono); font-size: 10.5px; color: var(--lilac); letter-spacing: 0.06em; text-transform: uppercase; }
+      .card-icons { display: flex; gap: 8px; }
+      .icon-btn {
+        min-width: 44px; min-height: 44px; border-radius: 9px; border: 1px solid var(--border);
+        background: rgba(255,255,255,0.03); color: var(--ink-2); cursor: pointer;
+        display: grid; place-items: center; font-size: 13px;
+        transition: transform 150ms var(--ease), border-color 150ms ease, color 150ms ease;
+      }
+      .icon-btn:hover { border-color: var(--lilac); color: #fff; transform: translateY(-1px); }
+      .icon-btn:active { transform: scale(0.92); }
+      .icon-btn.fav { color: #FBBF24; border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.1); }
+      .card-name { font-family: var(--font-display); font-size: 17px; font-weight: 700; color: var(--ink-1); margin-top: 6px; }
+      .card-desc { font-size: 13px; line-height: 1.55; color: var(--ink-2); margin-top: 5px; }
+
+      .args-label { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-3); margin-bottom: 6px; }
+      .args-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .arg-tag {
+        font-family: var(--font-mono); font-size: 11px; color: var(--lilac);
+        background: rgba(76, 35, 101, 0.42); border: 1px solid rgba(196, 164, 218, 0.22);
+        padding: 3px 8px; border-radius: 6px;
+      }
+
+      .card-foot {
+        display: flex; justify-content: space-between; align-items: center;
+        padding-top: 12px; border-top: 1px solid var(--border);
+        font-size: 11.5px; color: var(--ink-3);
+      }
+      .build-btn {
+        display: inline-flex; align-items: center; min-height: 44px;
+        font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--lilac);
+        background: rgba(158, 126, 181, 0.12); border: 1px solid rgba(196, 164, 218, 0.25);
+        padding: 6px 14px; border-radius: 8px; cursor: pointer;
+        transition: transform 150ms var(--ease), background-color 150ms ease, color 150ms ease;
+      }
+      .build-btn:hover { background: var(--plum); color: #fff; border-color: var(--lilac); transform: translateY(-1px); }
+      .build-btn:active { transform: scale(0.95); }
+
+      /* Spring Modal & Toast Animations */
+      @keyframes cmdSpringPop {
+        from { opacity: 0; transform: translateY(10px) scale(0.96); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      .modal-bg {
+        position: fixed; inset: 0; z-index: 60; background: rgba(4, 3, 8, 0.78);
+        backdrop-filter: blur(8px); display: grid; place-items: center; padding: 18px;
+      }
+      .modal-bg.hidden { display: none; }
+      .modal-bg:not(.hidden) .modal { animation: cmdSpringPop 240ms var(--ease) both; }
+      .modal {
+        width: min(480px, 100%); background: var(--bg-elev); border: 1px solid var(--border-hi);
+        border-radius: 18px; padding: 22px; display: flex; flex-direction: column; gap: 14px;
+        box-shadow: 0 28px 64px -20px rgba(76, 35, 101, 0.75);
+      }
+      .modal h3 { font-family: var(--font-display); font-size: 19px; }
+      .field label { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--lilac); margin-bottom: 5px; }
+      .field input {
+        width: 100%; height: 42px; padding: 0 12px; border-radius: 10px;
+        background: var(--bg); border: 1px solid var(--border); color: var(--ink-1); font-size: 13.5px;
+      }
+      .field input:focus { outline: none; border-color: var(--lilac); box-shadow: 0 0 0 3px rgba(196, 164, 218, 0.16); }
+      .cmd-cselect { position: relative; width: 100%; }
+      .cmd-cselect-btn {
+        width: 100%; min-height: 44px; padding: 0 12px; border-radius: 10px;
+        background: var(--bg); border: 1px solid var(--border); color: var(--ink-1);
+        font-family: var(--font-sans); font-size: 13.5px; cursor: pointer;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        transition: border-color 160ms ease, box-shadow 180ms ease;
+      }
+      .cmd-cselect-btn:hover { border-color: var(--border-hi); }
+      .cmd-cselect.open .cmd-cselect-btn { border-color: var(--lilac); box-shadow: 0 0 0 3px rgba(196, 164, 218, 0.16); }
+      .cmd-cselect-chev { transition: transform 190ms var(--ease); flex-shrink: 0; }
+      .cmd-cselect.open .cmd-cselect-chev { transform: rotate(180deg); }
+      @keyframes cmdOptIn {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .cmd-cselect-menu {
+        position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 80;
+        background: #120F18; border: 1px solid var(--border-hi); border-radius: 12px;
+        padding: 6px; max-height: 220px; overflow-y: auto; overscroll-behavior: contain;
+        box-shadow: 0 22px 48px rgba(0, 0, 0, 0.85);
+        animation: cmdSpringPop 180ms var(--ease) both;
+      }
+      .cmd-cselect-menu.hidden { display: none; }
+      .cmd-cselect-opt {
+        display: flex; align-items: center; justify-content: space-between;
+        min-height: 40px; padding: 8px 11px; border-radius: 8px; border: 1px solid transparent;
+        font-size: 13px; color: var(--ink-1); cursor: pointer; user-select: none;
+        animation: cmdOptIn 220ms var(--ease) var(--opt-delay, 0ms) both;
+        transition: background-color 140ms ease, border-color 140ms ease, transform 160ms var(--ease);
+      }
+      .cmd-cselect-opt:hover { background: rgba(76, 35, 101, 0.45); transform: translateX(3px); }
+      .cmd-cselect-opt.selected {
+        background: linear-gradient(135deg, rgba(76, 35, 101, 0.78), rgba(127, 93, 153, 0.42));
+        border-color: rgba(196, 164, 218, 0.38); font-weight: 600;
+      }
+      .preview-cmd {
+        font-family: var(--font-mono); font-size: 13px; color: var(--lilac);
+        background: var(--bg); border: 1px solid var(--border-hi); border-radius: 10px;
+        padding: 12px; word-break: break-all;
+      }
+
+      .toast {
+        position: fixed; bottom: 22px; right: 22px; z-index: 70;
+        background: var(--plum); color: #fff; border: 1px solid var(--lilac);
+        padding: 10px 16px; border-radius: 11px; font-size: 13px; font-weight: 600;
+        box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+      }
+      .toast:not(.hidden) { animation: cmdSpringPop 210ms var(--ease) both; }
+      .toast.hidden { display: none; }
+
+      .mobile-nav {
+        display: none;
+        flex-wrap: wrap;
+        border-top: 1px solid var(--border);
+        padding: 6px 0;
+        gap: 4px;
+      }
+      .mobile-nav a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 9px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        color: var(--ink-2);
+        white-space: nowrap;
+      }
+      .mobile-nav a.active { color: var(--lilac); font-weight: 600; }
+      .mobile-nav a:hover { color: var(--ink-1); background: rgba(196, 164, 218, 0.1); }
+
+      @media (max-width: 960px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+      @media (max-width: 900px) { .nav-links { display: none; } .mobile-nav { display: flex; } }
+      @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a href="/home" class="brand">
+          <img src="/logo.png" alt="Athenaa" width="32" height="32" fetchpriority="high" onerror="this.style.display='none'" />
+          <span>Athenaa</span>
+        </a>
+        <nav class="nav-links" aria-label="Navigasi">
+          <a href="/home">Fitur Unggulan</a>
+          <a href="/commands" class="active">Commands</a>
+          <a href="/console">Web Console</a>
+          <a href="/crypto">Kripto</a>
+        </nav>
+        <div class="nav-cta">
+          <a href="/console" class="btn btn-ghost">Buka Console</a>
+          <a href="/invite" target="_blank" rel="noopener noreferrer" class="btn btn-primary">+ Undang Bot</a>
+        </div>
+      </div>
+      <nav class="wrap mobile-nav" aria-label="Navigasi Mobile">
+        <a href="/home">Fitur Unggulan</a>
+        <a href="/commands" class="active">Commands</a>
+        <a href="/console">Web Console</a>
+        <a href="/crypto">Kripto</a>
+      </nav>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <div>
+          <h1 data-split-words>Katalog Perintah Athenaa</h1>
+          <p class="hero-sub">Semua perintah All-in-One siap pakai di Discord: filter per kategori, simpan favorit, atau susun argumen dengan Command Builder.</p>
+        </div>
+        <div class="search-box">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9E7EB5" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="cmd-search" type="search" placeholder="Cari perintah (mis. avatar, trivia, calc, wiki)..." autocomplete="off" />
+          <span class="kbd">/</span>
+        </div>
+      </section>
+
+      <div id="cat-bar" class="cat-bar" role="tablist"></div>
+
+      <div class="toolbar">
+        <div class="filter-chips">
+          <button type="button" class="chip" id="flt-exp">🏆 Berhadiah EXP</button>
+          <button type="button" class="chip" id="flt-cd">⏱️ Ada Cooldown</button>
+          <button type="button" class="chip" id="flt-args">🧩 Pakai Argumen</button>
+        </div>
+        <div class="meta-count" id="cmd-count">Memuat katalog...</div>
+      </div>
+
+      <section id="cmd-grid" class="grid" aria-live="polite"></section>
+    </main>
+
+    <!-- Interactive Command Builder Modal -->
+    <div id="builder-modal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-label="Command Builder">
+      <div class="modal">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 id="b-title">Command Builder</h3>
+          <button type="button" class="icon-btn" id="b-close" aria-label="Tutup">✕</button>
+        </div>
+        <p id="b-desc" style="font-size:13px;color:var(--ink-2);"></p>
+        <div id="b-fields" style="display:flex;flex-direction:column;gap:10px;"></div>
+        <div class="preview-cmd" id="b-preview">/play</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn" id="b-cancel">Tutup</button>
+          <button type="button" class="btn btn-primary" id="b-copy">Salin Perintah</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- GSAP + ScrollTrigger & Lenis Smooth Scroll + Native Motion Scroll Observer -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"></script>
+    <script>
+      (function () {
+        let allCommands = [];
+        let activeCat = 'All';
+        let searchQ = '';
+        let onlyExp = false;
+        let onlyCd = false;
+        let onlyArgs = false;
+        let cardObserver = null;
+        let favs = new Set();
+        try { favs = new Set(JSON.parse(localStorage.getItem('athenaa_fav_cmds') || '[]')); } catch {}
+
+        const $ = (id) => document.getElementById(id);
+        const esc = (s) => String(s || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+        // 1. Initialize Lenis Smooth Scroll (with native fallback)
+        if (typeof window.Lenis === 'function') {
+          try {
+            const lenis = new window.Lenis({ duration: 1.05, smoothWheel: true, lerp: 0.095 });
+            const raf = (t) => { lenis.raf(t); requestAnimationFrame(raf); };
+            requestAnimationFrame(raf);
+            if (window.gsap && window.ScrollTrigger) {
+              lenis.on('scroll', window.ScrollTrigger.update);
+            }
+          } catch {}
+        } else {
+          document.documentElement.style.scrollBehavior = 'smooth';
+        }
+
+        // 2. Split-word reveal on Page Headline (GSAP or Native WAAPI fallback)
+        document.querySelectorAll('[data-split-words]').forEach((el) => {
+          const text = el.textContent || '';
+          el.innerHTML = text.split(/(\s+)/).map((p) =>
+            /^\s+$/.test(p) ? ' ' : '<span class="word-mask"><span class="word-inner">' + esc(p) + '</span></span>'
+          ).join('');
+          const words = el.querySelectorAll('.word-inner');
+          if (window.gsap) {
+            window.gsap.from(words, { yPercent: 115, opacity: 0, duration: 0.72, stagger: 0.065, ease: 'power3.out' });
+          } else {
+            words.forEach((w, i) => {
+              w.classList.add('is-hidden');
+              setTimeout(() => { w.classList.remove('is-hidden'); w.classList.add('is-visible'); }, 40 + i * 65);
+            });
+          }
+        });
+
+        function toast(msg) {
+          const t = $('toast');
+          t.textContent = msg;
+          t.classList.remove('hidden');
+          clearTimeout(t._tm);
+          t._tm = setTimeout(() => t.classList.add('hidden'), 2000);
+        }
+
+        function saveFavs() {
+          try { localStorage.setItem('athenaa_fav_cmds', JSON.stringify(Array.from(favs))); } catch {}
+        }
+
+        function renderCategories() {
+          const counts = { All: allCommands.length, Favourites: favs.size };
+          allCommands.forEach((c) => { counts[c.category] = (counts[c.category] || 0) + 1; });
+          const order = ['All', 'Favourites', 'Music', 'Utility', 'Dev', 'Fun', 'Games', 'Social', 'Emote', 'Info', 'AI & Academic'];
+          $('cat-bar').innerHTML = order
+            .filter((k) => k === 'All' || k === 'Favourites' || counts[k])
+            .map((k) =>
+              '<button type="button" class="cat-pill' + (activeCat === k ? ' active' : '') + '" data-cat="' + esc(k) + '">' +
+              '<span>' + (k === 'Favourites' ? '★ Favorit' : esc(k)) + '</span>' +
+              '<span class="cat-count">' + (counts[k] || 0) + '</span>' +
+              '</button>'
+            ).join('');
+          $('cat-bar').querySelectorAll('[data-cat]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              activeCat = btn.getAttribute('data-cat');
+              renderCategories();
+              renderGrid();
+            });
+          });
+        }
+
+        function filteredCommands() {
+          const q = searchQ.trim().toLowerCase();
+          return allCommands.filter((c) => {
+            if (activeCat === 'Favourites' && !favs.has(c.name)) return false;
+            if (activeCat !== 'All' && activeCat !== 'Favourites' && c.category !== activeCat) return false;
+            if (onlyExp && !c.exp_reward) return false;
+            if (onlyCd && c.cooldown === 'No cooldown') return false;
+            if (onlyArgs && (!c.arguments || !c.arguments.length)) return false;
+            if (q && !(c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q) || c.category.toLowerCase().includes(q))) return false;
+            return true;
+          });
+        }
+
+        const BUILDER_CHOICES = {
+          '/loop:mode': ['off', 'one', 'queue'],
+          '/filter:preset': ['normal', 'bassboost', 'nightcore', 'vaporwave', '8d', 'lofi', 'karaoke', 'treble'],
+          '/ambience:preset': ['rain', 'cafe', 'lofi', 'night_coding', 'piano', 'off'],
+          '/games rps:pilihan': ['batu', 'gunting', 'kertas'],
+        };
+
+        let lastBuilderTrigger = null;
+
+        function closeBuilderModal() {
+          const modal = $('builder-modal');
+          if (modal.classList.contains('hidden')) return;
+          modal.classList.add('hidden');
+          if (lastBuilderTrigger && typeof lastBuilderTrigger.focus === 'function') {
+            lastBuilderTrigger.focus();
+          }
+        }
+
+        function openBuilder(cmd, triggerEl) {
+          lastBuilderTrigger = triggerEl || document.activeElement;
+          $('b-title').textContent = 'Build: ' + cmd.name;
+          $('b-desc').textContent = cmd.description;
+          const fields = $('b-fields');
+          const args = cmd.arguments || [];
+          fields.innerHTML = args.length
+            ? args.map((a, idx) => {
+                const choices = BUILDER_CHOICES[cmd.name + ':' + a];
+                if (choices) {
+                  return (
+                    '<div class="field"><label>' + esc(a) + '</label>' +
+                    '<div class="cmd-cselect" data-cselect="' + idx + '">' +
+                    '<input type="hidden" data-barg="' + idx + '" value="' + esc(choices[0]) + '" />' +
+                    '<button type="button" class="cmd-cselect-btn" aria-haspopup="listbox" aria-expanded="false">' +
+                    '<span class="cmd-cselect-lbl">' + esc(choices[0]) + '</span>' +
+                    '<svg class="cmd-cselect-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#C4A4DA" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>' +
+                    '</button>' +
+                    '<div class="cmd-cselect-menu hidden" role="listbox" data-lenis-prevent>' +
+                    choices.map((ch, ci) =>
+                      '<div class="cmd-cselect-opt' + (ci === 0 ? ' selected' : '') + '" role="option" data-cval="' + esc(ch) + '" style="--opt-delay:' + Math.min(ci * 22, 160) + 'ms">' +
+                      '<span>' + esc(ch) + '</span>' +
+                      '</div>'
+                    ).join('') +
+                    '</div></div></div>'
+                  );
+                }
+                return '<div class="field"><label>' + esc(a) + '</label><input type="text" data-barg="' + idx + '" placeholder="Isi nilai ' + esc(a) + '..." /></div>';
+              }).join('')
+            : '<div style="font-size:12.5px;color:var(--ink-3);">Perintah ini tidak membutuhkan argumen tambahan.</div>';
+
+          const updatePreview = () => {
+            const vals = Array.from(fields.querySelectorAll('[data-barg]')).map((inp, idx) => {
+              const v = inp.value.trim();
+              return v ? args[idx] + ':' + v : '';
+            }).filter(Boolean);
+            $('b-preview').textContent = cmd.name + (vals.length ? ' ' + vals.join(' ') : '');
+          };
+          fields.querySelectorAll('input[type="text"][data-barg]').forEach((inp) => inp.addEventListener('input', updatePreview));
+          fields.querySelectorAll('[data-cselect]').forEach((wrap) => {
+            const hid = wrap.querySelector('input[data-barg]');
+            const btn = wrap.querySelector('.cmd-cselect-btn');
+            const lbl = wrap.querySelector('.cmd-cselect-lbl');
+            const menu = wrap.querySelector('.cmd-cselect-menu');
+            const opts = Array.from(menu.querySelectorAll('[data-cval]'));
+            let focusIdx = 0;
+
+            const closeDrop = (restore) => {
+              menu.classList.add('hidden');
+              wrap.classList.remove('open');
+              btn.setAttribute('aria-expanded', 'false');
+              if (restore) btn.focus();
+            };
+            const pickIdx = (idx) => {
+              const optEl = opts[idx];
+              if (!optEl) return;
+              const v = optEl.getAttribute('data-cval');
+              hid.value = v;
+              lbl.textContent = v;
+              opts.forEach((el, i) => el.classList.toggle('selected', i === idx));
+              focusIdx = idx;
+              closeDrop(true);
+              updatePreview();
+            };
+
+            let targetScroll = 0;
+            let smoothRaf = 0;
+            menu.addEventListener('wheel', (ev) => {
+              if (menu.scrollHeight <= menu.clientHeight) return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (!smoothRaf) targetScroll = menu.scrollTop;
+              const maxScroll = Math.max(0, menu.scrollHeight - menu.clientHeight);
+              targetScroll = Math.max(0, Math.min(maxScroll, targetScroll + ev.deltaY));
+              if (!smoothRaf) {
+                const tick = () => {
+                  const diff = targetScroll - menu.scrollTop;
+                  if (Math.abs(diff) < 0.6) {
+                    menu.scrollTop = targetScroll;
+                    smoothRaf = 0;
+                    return;
+                  }
+                  menu.scrollTop += diff * 0.24;
+                  smoothRaf = requestAnimationFrame(tick);
+                };
+                smoothRaf = requestAnimationFrame(tick);
+              }
+            }, { passive: false });
+
+            btn.addEventListener('click', () => {
+              const opening = menu.classList.contains('hidden');
+              menu.classList.toggle('hidden', !opening);
+              wrap.classList.toggle('open', opening);
+              btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+            });
+            wrap.addEventListener('keydown', (ev) => {
+              const isOpen = wrap.classList.contains('open');
+              if (!isOpen) {
+                if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === ' ') {
+                  ev.preventDefault();
+                  menu.classList.remove('hidden');
+                  wrap.classList.add('open');
+                  btn.setAttribute('aria-expanded', 'true');
+                }
+                return;
+              }
+              if (ev.key === 'Escape') {
+                ev.preventDefault();
+                ev.stopPropagation();
+                closeDrop(true);
+              } else if (ev.key === 'ArrowDown') {
+                ev.preventDefault();
+                focusIdx = (focusIdx + 1) % opts.length;
+                opts.forEach((el, i) => { el.style.background = i === focusIdx ? 'rgba(76, 35, 101, 0.45)' : ''; });
+              } else if (ev.key === 'ArrowUp') {
+                ev.preventDefault();
+                focusIdx = (focusIdx - 1 + opts.length) % opts.length;
+                opts.forEach((el, i) => { el.style.background = i === focusIdx ? 'rgba(76, 35, 101, 0.45)' : ''; });
+              } else if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                pickIdx(focusIdx);
+              } else if (ev.key === 'Tab') {
+                closeDrop(false);
+              }
+            });
+            opts.forEach((optEl, idx) => {
+              optEl.addEventListener('click', () => pickIdx(idx));
+            });
+          });
+          updatePreview();
+          $('builder-modal').classList.remove('hidden');
+          const firstInput = fields.querySelector('.cmd-cselect-btn, input[type="text"][data-barg]') || $('b-close');
+          if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
+        }
+
+        function animateCardsOnScroll() {
+          const cards = Array.from(document.querySelectorAll('#cmd-grid .card'));
+          if (!cards.length) return;
+          if (cardObserver) { try { cardObserver.disconnect(); } catch {} }
+
+          // First 9 visible above-the-fold cards animate immediately with crisp stagger;
+          // remaining cards animate in smoothly as user scrolls down!
+          if ('IntersectionObserver' in window) {
+            cards.forEach((c) => c.classList.add('scroll-hidden'));
+            let batchCount = 0;
+            cardObserver = new IntersectionObserver(
+              (entries) => {
+                let localIdx = 0;
+                entries.forEach((entry) => {
+                  if (!entry.isIntersecting) return;
+                  const el = entry.target;
+                  const delayMs = Math.min(280, (localIdx % 6) * 42);
+                  localIdx++;
+                  batchCount++;
+                  el.style.transitionDelay = delayMs + 'ms';
+                  requestAnimationFrame(() => {
+                    el.classList.remove('scroll-hidden');
+                    el.classList.add('scroll-visible');
+                  });
+                  setTimeout(() => { el.style.transitionDelay = '0ms'; }, delayMs + 460);
+                  cardObserver.unobserve(el);
+                });
+              },
+              { threshold: 0.06, rootMargin: '0px 0px -24px 0px' }
+            );
+            cards.forEach((c) => cardObserver.observe(c));
+          }
+        }
+
+        function renderGrid() {
+          const list = filteredCommands();
+          $('cmd-count').textContent = list.length + ' dari ' + allCommands.length + ' perintah';
+          if (!list.length) {
+            $('cmd-grid').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:48px 16px;color:var(--ink-3);">Tidak ada perintah yang cocok dengan filter pencarian.</div>';
+            return;
+          }
+          $('cmd-grid').innerHTML = list.map((c, idx) => {
+            const isFav = favs.has(c.name);
+            const argsHtml = (c.arguments && c.arguments.length)
+              ? '<div><div class="args-label">arguments</div><div class="args-row">' + c.arguments.map((a) => '<span class="arg-tag">' + esc(a) + '</span>').join('') + '</div></div>'
+              : '';
+            return (
+              '<article class="card">' +
+              '  <div>' +
+              '    <div class="card-top">' +
+              '      <span class="card-cat">' + esc(c.category) + (c.exp_reward ? ' · +EXP' : '') + '</span>' +
+              '      <div class="card-icons">' +
+              '        <button type="button" class="icon-btn' + (isFav ? ' fav' : '') + '" data-fav="' + esc(c.name) + '" title="Simpan ke Favorit">★</button>' +
+              '        <button type="button" class="icon-btn" data-copy="' + esc(c.name) + '" title="Salin perintah">⧉</button>' +
+              '      </div>' +
+              '    </div>' +
+              '    <div class="card-name">' + esc(c.name) + '</div>' +
+              '    <div class="card-desc">' + esc(c.description) + '</div>' +
+              '  </div>' +
+              '  ' + argsHtml +
+              '  <div class="card-foot">' +
+              '    <span>⏱️ ' + esc(c.cooldown) + '</span>' +
+              '    <button type="button" class="build-btn" data-build="' + idx + '">⚙ Build</button>' +
+              '  </div>' +
+              '</article>'
+            );
+          }).join('');
+
+          $('cmd-grid').querySelectorAll('[data-fav]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const nm = btn.getAttribute('data-fav');
+              if (favs.has(nm)) favs.delete(nm); else favs.add(nm);
+              saveFavs();
+              renderCategories();
+              renderGrid();
+            });
+          });
+          $('cmd-grid').querySelectorAll('[data-copy]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              navigator.clipboard?.writeText(btn.getAttribute('data-copy')).catch(() => {});
+              toast('Disalin: ' + btn.getAttribute('data-copy'));
+            });
+          });
+          $('cmd-grid').querySelectorAll('[data-build]').forEach((btn) => {
+            btn.addEventListener('click', () => openBuilder(list[Number(btn.getAttribute('data-build'))], btn));
+          });
+
+          animateCardsOnScroll();
+        }
+
+        // Wire search, filters, modal
+        $('cmd-search').addEventListener('input', (e) => { searchQ = e.target.value; renderGrid(); });
+        document.addEventListener('mousedown', (e) => {
+          document.querySelectorAll('.cmd-cselect.open').forEach((wrap) => {
+            if (!wrap.contains(e.target)) {
+              wrap.classList.remove('open');
+              wrap.querySelector('.cmd-cselect-menu')?.classList.add('hidden');
+              wrap.querySelector('.cmd-cselect-btn')?.setAttribute('aria-expanded', 'false');
+            }
+          });
+        });
+        window.addEventListener('keydown', (e) => {
+          if (e.key === '/' && document.activeElement !== $('cmd-search')) { e.preventDefault(); $('cmd-search').focus(); }
+          if (e.key === 'Escape' && !document.querySelector('.cmd-cselect.open')) closeBuilderModal();
+        });
+        $('flt-exp').addEventListener('click', (e) => { onlyExp = !onlyExp; e.currentTarget.classList.toggle('active', onlyExp); renderGrid(); });
+        $('flt-cd').addEventListener('click', (e) => { onlyCd = !onlyCd; e.currentTarget.classList.toggle('active', onlyCd); renderGrid(); });
+        $('flt-args').addEventListener('click', (e) => { onlyArgs = !onlyArgs; e.currentTarget.classList.toggle('active', onlyArgs); renderGrid(); });
+        $('b-close').addEventListener('click', closeBuilderModal);
+        $('b-cancel').addEventListener('click', closeBuilderModal);
+        $('builder-modal').addEventListener('click', (e) => { if (e.target === $('builder-modal')) closeBuilderModal(); });
+        $('b-copy').addEventListener('click', () => {
+          const txt = $('b-preview').textContent;
+          navigator.clipboard?.writeText(txt).catch(() => {});
+          toast('Disalin: ' + txt);
+          closeBuilderModal();
+        });
+
+        fetch('/api/public/commands')
+          .then((r) => r.json())
+          .then((d) => {
+            allCommands = (d && Array.isArray(d.commands)) ? d.commands : [];
+            renderCategories();
+            renderGrid();
+          })
+          .catch(() => { $('cmd-count').textContent = 'Gagal memuat katalog'; });
+      })();
+    </script>
+  </body>
+</html>

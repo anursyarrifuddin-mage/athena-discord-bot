@@ -1,0 +1,6 @@
+{
+  "name": "Athenaa : Discord Audio Console & Crypto Lab",
+  "description": "Bot Discord multifungsi v1.6 dengan Web Console real-time Obsidian Amethyst, katalog perintah interaktif, dan Crypto Lab multi-tahap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

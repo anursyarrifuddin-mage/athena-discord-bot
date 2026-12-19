@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="id" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>404 Halaman Tidak Ditemukan : Athenaa</title>
+    <meta name="description" content="Halaman yang diminta tidak tersedia di server Athenaa." />
+    <meta name="theme-color" content="#4C2365" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --plum: #4C2365;
+        --amethyst: #7F5D99;
+        --lavender: #9E7EB5;
+        --lilac: #C4A4DA;
+        --bg: #070609;
+        --bg-panel: #100E15;
+        --bg-card: #15121C;
+        --bg-input: #09080D;
+        --border: rgba(158, 126, 181, 0.2);
+        --border-hi: rgba(196, 164, 218, 0.38);
+        --ink-1: #F7F2FC;
+        --ink-2: #ABA0B8;
+        --font-display: 'Outfit', sans-serif;
+        --font-sans: 'Plus Jakarta Sans', sans-serif;
+        --font-mono: 'JetBrains Mono', monospace;
+      }
+
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+      html {
+        min-height: 100%;
+        background: #08060C;
+        color: var(--ink-1);
+        font-family: var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+        scrollbar-gutter: stable;
+      }
+      ::selection { background: rgba(158, 126, 181, 0.35); color: var(--ink-1); }
+      ::-webkit-scrollbar { width: 6px; height: 6px; }
+      ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: rgba(158, 126, 181, 0.34); border-radius: 999px; }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(196, 164, 218, 0.58); }
+      @supports not selector(::-webkit-scrollbar) {
+        * { scrollbar-width: thin; scrollbar-color: rgba(158, 126, 181, 0.34) transparent; }
+      }
+      @view-transition { navigation: auto; }
+      @keyframes vtFadeOut { from { opacity: 1; } to { opacity: 0; } }
+      @keyframes vtFadeIn { from { opacity: 0; } to { opacity: 1; } }
+      ::view-transition-old(root) { animation: 170ms cubic-bezier(0.4, 0, 1, 1) both vtFadeOut; }
+      ::view-transition-new(root) { animation: 240ms cubic-bezier(0.22, 1, 0.36, 1) both vtFadeIn; }
+      body {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        overflow-x: hidden;
+        background: radial-gradient(900px 520px at 50% -120px, rgba(76, 35, 101, 0.42), transparent 70%), #08060C;
+      }
+      a { color: inherit; text-decoration: none; cursor: pointer; }
+      :focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+
+      .wrap { width: min(1160px, 92vw); margin: 0 auto; }
+
+      .nav {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: rgba(8, 6, 12, 0.94);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border-bottom: 1px solid rgba(196, 164, 218, 0.14);
+      }
+      .nav-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 68px;
+        gap: 16px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 11px;
+        min-height: 44px;
+        font-family: var(--font-display);
+        font-weight: 700;
+        font-size: 18px;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        color: #F6F2FA;
+      }
+      .brand img {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        border: 1px solid rgba(196, 164, 218, 0.34);
+        object-fit: cover;
+      }
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        font-size: 13.5px;
+        font-weight: 500;
+        line-height: 1.4;
+        color: #B7AAC4;
+      }
+      .nav-links a {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        transition: color 160ms ease;
+      }
+      .nav-links a:hover {
+        color: #F6F2FA;
+      }
+      .nav-cta { display: flex; align-items: center; gap: 10px; }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 20px;
+        border-radius: 11px;
+        font-family: var(--font-sans);
+        font-size: 13.5px;
+        font-weight: 600;
+        border: 1px solid rgba(196, 164, 218, 0.14);
+        transition: background-color 180ms ease, border-color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .btn:active { transform: scale(0.96); }
+      .btn-primary {
+        background: linear-gradient(135deg, var(--plum), var(--amethyst));
+        color: #fff;
+        border-color: rgba(196, 164, 218, 0.35);
+        box-shadow: 0 10px 28px -10px rgba(127, 93, 153, 0.7);
+      }
+      .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 14px 34px -10px rgba(158, 126, 181, 0.85); }
+      .btn-lilac {
+        background: var(--lilac);
+        color: #12081A;
+        border-color: var(--lilac);
+        font-weight: 700;
+      }
+      .btn-lilac:hover { background: #D4BAE6; }
+      .btn-ghost {
+        background: rgba(196, 164, 218, 0.06);
+        color: #F6F2FA;
+      }
+      .btn-ghost:hover {
+        transform: translateY(-2px);
+        background: rgba(196, 164, 218, 0.12);
+        border-color: rgba(196, 164, 218, 0.34);
+      }
+
+      .mobile-nav {
+        display: none;
+        flex-wrap: wrap;
+        border-top: 1px solid var(--border);
+        padding: 6px 0;
+        gap: 4px;
+      }
+      .mobile-nav a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 9px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        color: var(--ink-2);
+        white-space: nowrap;
+      }
+      .mobile-nav a:hover { color: var(--ink-1); background: var(--bg-card); }
+
+      main {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: clamp(36px, 7vw, 80px) 0;
+      }
+      .error-panel {
+        width: min(560px, 92vw);
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: clamp(26px, 5vw, 42px);
+      }
+      .status-code {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--lilac);
+        letter-spacing: 0.06em;
+      }
+      h1 {
+        margin-top: 10px;
+        font-family: var(--font-display);
+        font-size: clamp(28px, 4.5vw, 40px);
+        line-height: 1.12;
+        letter-spacing: -0.025em;
+        font-weight: 800;
+      }
+      .desc {
+        margin-top: 12px;
+        font-size: 15px;
+        line-height: 1.65;
+        color: var(--ink-2);
+      }
+      .path-box {
+        margin-top: 20px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--ink-2);
+        word-break: break-all;
+      }
+      .path-box strong { color: var(--lilac); font-weight: 600; }
+      .actions {
+        margin-top: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .quick-routes {
+        margin-top: 22px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .route-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 9px;
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-2);
+        transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;
+      }
+      .route-link:hover {
+        color: var(--ink-1);
+        border-color: var(--border-hi);
+        background: #1C1826;
+      }
+
+      footer {
+        border-top: 1px solid var(--border);
+        padding: 20px 0 28px;
+        font-size: 12.5px;
+        color: var(--ink-2);
+      }
+      .footer-inner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      @media (max-width: 900px) {
+        .nav-links { display: none; }
+        .mobile-nav { display: flex; }
+      }
+      @media (max-width: 520px) {
+        .actions .btn { width: 100%; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a href="/home" class="brand">
+          <img src="/logo.png" alt="Athenaa" width="32" height="32" fetchpriority="high" onerror="this.style.display='none'" />
+          <span>Athenaa</span>
+        </a>
+        <nav class="nav-links" aria-label="Navigasi Utama">
+          <a href="/home#fitur">Fitur Unggulan</a>
+          <a href="/commands">Commands</a>
+          <a href="/console">Web Console</a>
+          <a href="/crypto">Kripto</a>
+        </nav>
+        <div class="nav-cta">
+          <a href="/console" class="btn btn-ghost">Buka Console</a>
+          <a href="/invite" target="_blank" rel="noopener noreferrer" class="btn btn-primary">+ Undang Bot</a>
+        </div>
+      </div>
+      <nav class="wrap mobile-nav" aria-label="Navigasi Mobile">
+        <a href="/home">Fitur Unggulan</a>
+        <a href="/commands">Commands</a>
+        <a href="/console">Web Console</a>
+        <a href="/crypto">Kripto</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="error-panel" aria-labelledby="err-heading">
+        <div class="status-code">HTTP 404 · HALAMAN TIDAK TERSEDIA</div>
+        <h1 id="err-heading">Halaman Tidak Ditemukan.</h1>
+        <p class="desc">
+          Alamat yang kamu masukkan tidak terdaftar pada layanan web Athenaa. Periksa kembali penulisan URL atau pilih salah satu halaman aktif di bawah ini.
+        </p>
+        <div class="path-box">
+          Path diminta: <strong id="requested-path">/404</strong>
+        </div>
+        <div class="actions">
+          <a href="/home" class="btn btn-lilac">Kembali ke Beranda</a>
+          <a href="/console" class="btn btn-ghost">Buka Web Console</a>
+        </div>
+        <div class="quick-routes" aria-label="Tautan Halaman Tersedia">
+          <a href="/home" class="route-link">/home</a>
+          <a href="/commands" class="route-link">/commands</a>
+          <a href="/console" class="route-link">/console</a>
+          <a href="/crypto" class="route-link">/crypto</a>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap footer-inner">
+        <span>&copy; 2026 Athenaa Studio Console · Obsidian Amethyst v1.6</span>
+        <span>Discord Audio Engine &amp; Crypto Lab</span>
+      </div>
+    </footer>
+
+    <script>
+      (function () {
+        var el = document.getElementById('requested-path');
+        if (el && window.location && window.location.pathname) {
+          el.textContent = window.location.pathname;
+        }
+      })();
+    </script>
+  </body>
+</html>
