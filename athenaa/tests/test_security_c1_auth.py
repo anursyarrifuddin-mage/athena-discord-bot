@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -275,7 +276,10 @@ class TestSecurityC1AuthHardening(unittest.TestCase):
             json={"filename": "rahasia_g1.pdf", "size_bytes": 32, "content_base64": pdf_b64, "task_id": task_id},
         )
         self.assertEqual(m_resp.status_code, 200)
-        att_id = m_resp.json()["attachment"]["attachment_id"]
+        att_info = m_resp.json()["attachment"]
+        att_id = att_info["attachment_id"]
+        stored_pdf = Path(settings.modules_dir) / str(att_info.get("stored_filename") or "")
+        self.addCleanup(lambda p=stored_pdf: p.unlink(missing_ok=True))
 
         f_resp = self.client.post(
             "/api/favorites",

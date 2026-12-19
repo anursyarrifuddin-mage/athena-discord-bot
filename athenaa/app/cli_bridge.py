@@ -19,6 +19,58 @@ from app.config import BASE_DIR, settings
 from app.services.backup_service import BackupService
 
 
+_ZIP_EXCLUDED_DIRS = {
+    "__pycache__",
+    ".git",
+    ".remember",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "node_modules",
+    "data",
+    "logs",
+    "modules",
+    "backups",
+    "release_artifacts",
+}
+
+_ZIP_EXCLUDED_SUFFIXES = (
+    ".pyc",
+    ".pyo",
+    ".pyd",
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+    ".sqlite",
+    ".sqlite3",
+    ".enc",
+    ".zip",
+    ".gz",
+    ".bak",
+    ".log",
+    ".pem",
+    ".key",
+    ".crt",
+    ".p12",
+    ".pfx",
+)
+
+
+def _is_excluded_from_source_zip(rel: Path) -> bool:
+    parts_lower = {p.lower() for p in rel.parts[:-1]}
+    if parts_lower & _ZIP_EXCLUDED_DIRS:
+        return True
+    name_lower = rel.name.lower()
+    if name_lower == ".env" or (name_lower.startswith(".env.") and name_lower != ".env.example"):
+        return True
+    if name_lower.endswith(_ZIP_EXCLUDED_SUFFIXES):
+        return True
+    return False
+
+
 def create_source_zip() -> str:
     zip_path = settings.backups_dir / "athenaa-discord-bot.zip"
     settings.backups_dir.mkdir(parents=True, exist_ok=True)
@@ -27,18 +79,11 @@ def create_source_zip() -> str:
             if file_path.is_dir():
                 continue
             rel = file_path.relative_to(BASE_DIR)
-            rel_str = str(rel)
-            if (
-                "__pycache__" in rel_str
-                or rel_str.endswith(".pyc")
-                or rel_str.endswith(".db")
-                or rel_str.endswith(".enc")
-                or rel_str.endswith(".zip")
-            ):
+            if _is_excluded_from_source_zip(rel):
                 continue
             # Tulis langsung di root arsip agar saat Unarchive di /home/container Pterodactyl
             # struktur app/main.py dan requirements.txt langsung berada di /home/container/
-            zf.write(file_path, rel_str)
+            zf.write(file_path, rel.as_posix())
         if not (BASE_DIR / ".env.example").exists():
             env_example = BASE_DIR.parent / ".env.example"
             if env_example.exists():
