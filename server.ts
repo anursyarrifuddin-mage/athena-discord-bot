@@ -17,7 +17,6 @@ import {
   evaluateReminderStage,
   parseIcsEvents,
   validateAttachmentMeta,
-  canAccessOwnerResources,
   enforceSingleDiscordSession,
 } from './src/lib/athenaaRules';
 
@@ -29,15 +28,23 @@ function isSafeExternalUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (
+      !host ||
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
       host === '::1' ||
+      host === 'metadata.google.internal' ||
+      host.endsWith('.local') ||
       host.startsWith('10.') ||
+      host.startsWith('127.') ||
       host.startsWith('192.168.') ||
-      host.startsWith('169.254.')
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:')
     ) {
       return false;
     }
@@ -45,6 +52,15 @@ function isSafeExternalUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 const ROOT_DIR = process.cwd();
@@ -275,7 +291,7 @@ function issueSingleDiscordSession(account: {
     account.username,
     account.discord_tag,
     account.role_label,
-    account.is_owner ? 1 : 0,
+    0,
     account.has_dj_role ? 1 : 0,
     account.is_admin ? 1 : 0,
     nowIso
@@ -289,17 +305,17 @@ function issueSingleDiscordSession(account: {
       name: account.username,
       discordTag: account.discord_tag,
       roleLabel: account.role_label,
-      isOwner: account.is_owner,
+      isOwner: false,
       hasDjRole: account.has_dj_role,
       isAdmin: account.is_admin,
     },
   };
 }
 
-function parseCookieToken(cookieHeader: string): string {
+function parseCookieValue(cookieHeader: string, cookieName: string): string {
   for (const part of cookieHeader.split(';')) {
     const [rawKey, ...rest] = part.trim().split('=');
-    if (rawKey === 'athenaa_session_token') {
+    if (rawKey === cookieName) {
       return decodeURIComponent(rest.join('=').trim());
     }
   }
@@ -310,7 +326,7 @@ function getSessionFromRequest(req: express.Request) {
   const authHeader = String(req.headers.authorization || '');
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const queryToken = String(req.query.session_token || '').trim();
-  const cookieToken = parseCookieToken(String(req.headers.cookie || ''));
+  const cookieToken = parseCookieValue(String(req.headers.cookie || ''), 'athenaa_session_token');
   const token = bearerToken || queryToken || cookieToken;
   if (!token) return null;
 
@@ -326,11 +342,30 @@ function getSessionFromRequest(req: express.Request) {
       name: String(row.username),
       discordTag: String(row.discord_tag),
       roleLabel: String(row.role_label),
-      isOwner: Boolean(row.is_owner),
+      isOwner: false,
       hasDjRole: Boolean(row.has_dj_role),
       isAdmin: Boolean(row.is_admin),
     },
   };
+}
+
+function requireAuthSession(req: express.Request, res: express.Response) {
+  const active = getSessionFromRequest(req);
+  if (!active) {
+    res.status(401).json({ error: 'Autentikasi diperlukan. Silakan login melalui Discord.' });
+    return null;
+  }
+  return active;
+}
+
+function requireAdminSession(req: express.Request, res: express.Response) {
+  const active = requireAuthSession(req, res);
+  if (!active) return null;
+  if (!active.user.isAdmin) {
+    res.status(403).json({ error: 'Akses Ditolak: Hanya Administrator Server yang diizinkan.' });
+    return null;
+  }
+  return active;
 }
 
 export interface TrackItem {
@@ -1537,28 +1572,6 @@ async function startServer() {
       return;
     }
 
-    const fallbackRow = db
-      .prepare('SELECT * FROM discord_sessions ORDER BY created_at DESC LIMIT 1')
-      .get() as Record<string, unknown> | undefined;
-
-    if (req.query.auto_bootstrap === '1' && fallbackRow) {
-      res.json({
-        authenticated: true,
-        session_token: String(fallbackRow.session_token),
-        user: {
-          id: String(fallbackRow.user_id),
-          name: String(fallbackRow.username),
-          discordTag: String(fallbackRow.discord_tag),
-          roleLabel: String(fallbackRow.role_label),
-          isOwner: Boolean(fallbackRow.is_owner),
-          hasDjRole: Boolean(fallbackRow.has_dj_role),
-          isAdmin: Boolean(fallbackRow.is_admin),
-        },
-        oauth_configured: Boolean(process.env.DISCORD_CLIENT_ID),
-      });
-      return;
-    }
-
     res.json({
       authenticated: false,
       error: 'Wajib Authorize menggunakan akun Discord resmi (OAuth2) untuk mengakses dashboard.',
@@ -1613,11 +1626,19 @@ async function startServer() {
       return;
     }
 
+    const oauthState = crypto.randomBytes(24).toString('hex');
+    const secureFlag = redirectUri.startsWith('https://') ? '; Secure' : '';
+    res.setHeader(
+      'Set-Cookie',
+      `athenaa_oauth_state=${encodeURIComponent(oauthState)}; Path=/; Max-Age=300; HttpOnly; SameSite=Lax${secureFlag}`
+    );
+
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: 'identify guilds',
+      state: oauthState,
       prompt: 'consent',
     });
 
@@ -1631,6 +1652,8 @@ async function startServer() {
   // Official Discord OAuth2 Callback Handler (Popup + BroadcastChannel + Cookie + Redirect Fallback)
   const discordOAuthCallbackHandler: express.RequestHandler = async (req, res) => {
     const code = String(req.query.code || '').trim();
+    const state = String(req.query.state || '').trim();
+    const expectedState = parseCookieValue(String(req.headers.cookie || ''), 'athenaa_oauth_state');
     const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
     const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
     const baseUrl = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(
@@ -1641,6 +1664,16 @@ async function startServer() {
 
     if (!code || !clientId || !clientSecret) {
       res.status(400).send('OAuth2 Discord parameter tidak lengkap.');
+      return;
+    }
+    const stateBuf = Buffer.from(state, 'utf-8');
+    const expectedBuf = Buffer.from(expectedState, 'utf-8');
+    if (
+      !expectedState ||
+      stateBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(stateBuf, expectedBuf)
+    ) {
+      res.status(400).send('Verifikasi keamanan OAuth2 (state CSRF) tidak valid. Silakan ulangi login.');
       return;
     }
 
@@ -1672,7 +1705,25 @@ async function startServer() {
         discriminator?: string;
       };
 
-      const isOwner = userData.id === OWNER_DISCORD_ID;
+      let isAdmin = false;
+      try {
+        const guildsResp = await fetch('https://discord.com/api/users/@me/guilds', {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        });
+        const userGuilds = (await guildsResp.json()) as Array<{ owner?: boolean; permissions?: string | number }>;
+        if (Array.isArray(userGuilds)) {
+          for (const ug of userGuilds) {
+            const permsInt = Number(ug.permissions || 0);
+            if (ug.owner || (permsInt & 0x8) === 0x8 || (permsInt & 0x20) === 0x20) {
+              isAdmin = true;
+              break;
+            }
+          }
+        }
+      } catch {
+        // Default to member
+      }
+
       const displayName = userData.global_name || userData.username;
       const disc = userData.discriminator || '0';
       const tag = disc === '0' ? `@${userData.username}` : `${userData.username}#${disc}`;
@@ -1681,10 +1732,10 @@ async function startServer() {
         user_id: userData.id,
         username: displayName,
         discord_tag: tag,
-        role_label: isOwner ? 'Bot Owner & Session Host' : 'Discord Member (Verified OAuth2)',
-        is_owner: isOwner,
-        has_dj_role: isOwner,
-        is_admin: isOwner,
+        role_label: isAdmin ? 'Admin Server' : 'Discord Member (Verified OAuth2)',
+        is_owner: false,
+        has_dj_role: isAdmin,
+        is_admin: isAdmin,
       });
 
       const payloadJson = JSON.stringify({
@@ -1693,11 +1744,12 @@ async function startServer() {
         user: issued.user,
       });
       const redirectUrl = `/?session_token=${encodeURIComponent(issued.session_token)}`;
+      const secureFlag = redirectUri.startsWith('https://') ? '; Secure' : '';
 
-      res.setHeader(
-        'Set-Cookie',
-        `athenaa_session_token=${encodeURIComponent(issued.session_token)}; Path=/; Max-Age=604800; SameSite=Lax`
-      );
+      res.setHeader('Set-Cookie', [
+        `athenaa_session_token=${encodeURIComponent(issued.session_token)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax${secureFlag}`,
+        `athenaa_oauth_state=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secureFlag}`,
+      ]);
       res.send(`<!doctype html>
 <html lang="id">
   <head><meta charset="utf-8"><title>Otorisasi Discord Berhasil — Athenaa</title></head>
@@ -1719,7 +1771,7 @@ async function startServer() {
         } catch (e) {}
         if (window.opener && !window.opener.closed) {
           try {
-            window.opener.postMessage(payload, '*');
+            window.opener.postMessage(payload, window.location.origin);
           } catch (e) {}
           setTimeout(function() { window.close(); }, 250);
           setTimeout(function() { window.location.replace(redirectTarget); }, 700);
@@ -1728,9 +1780,9 @@ async function startServer() {
         }
       })();
     </script>
-    <div style="width:44px;height:44px;border-radius:9999px;background:#DC95FF;color:#000;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;">A</div>
-    <p style="margin:0;font-size:15px;">Otorisasi Discord berhasil sebagai <strong>${displayName}</strong> (${tag}).</p>
-    <a href="${redirectUrl}" style="color:#DC95FF;font-size:13px;font-weight:700;">Klik di sini jika halaman tidak berpindah otomatis</a>
+    <div style="width:44px;height:44px;border-radius:9999px;background:#C4A4DA;color:#12081A;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;">A</div>
+    <p style="margin:0;font-size:15px;">Otorisasi Discord berhasil sebagai <strong>${escapeHtml(displayName)}</strong> (${escapeHtml(tag)}).</p>
+    <a href="${redirectUrl}" style="color:#C4A4DA;font-size:13px;font-weight:700;">Klik di sini jika halaman tidak berpindah otomatis</a>
   </body>
 </html>`);
     } catch (err) {
@@ -1758,6 +1810,12 @@ async function startServer() {
   });
 
   app.patch('/api/guilds/:guildId/settings', (req, res) => {
+    const session = requireAuthSession(req, res);
+    if (!session) return;
+    if (!session.user.isAdmin) {
+      res.status(403).json({ error: 'Hanya Administrator Server yang dapat mengubah pengaturan guild.' });
+      return;
+    }
     const { guildId } = req.params;
     const {
       music_channel_id,
@@ -1771,15 +1829,9 @@ async function startServer() {
       autoplay,
       exp_cooldown_seconds,
       exp_per_message,
-      actor_id = OWNER_DISCORD_ID,
-      actor_name = 'Aetheriaaa',
-      is_admin = true,
     } = req.body;
-
-    if (!is_admin) {
-      res.status(403).json({ error: 'Hanya Administrator Server yang dapat mengubah pengaturan guild.' });
-      return;
-    }
+    const actor_id = session.user.id;
+    const actor_name = session.user.name;
 
     const nowIso = new Date().toISOString();
     db.prepare(`
@@ -2051,6 +2103,8 @@ async function startServer() {
 
   // Add to Queue or Play Now
   app.post('/api/guilds/:guildId/music/play', (req, res) => {
+    const session = requireAuthSession(req, res);
+    if (!session) return;
     const { guildId } = req.params;
     const {
       title,
@@ -2062,12 +2116,12 @@ async function startServer() {
       stream_url = '',
       thumbnail_url = '',
       play_now = false,
-      requester_id = OWNER_DISCORD_ID,
-      requester_name = 'Aetheriaaa',
-      user_roles = [],
-      is_admin = false,
-      is_owner = false,
     } = req.body;
+    const requester_id = session.user.id;
+    const requester_name = session.user.name;
+    const user_roles = session.user.hasDjRole ? ['role-dj'] : [];
+    const is_admin = session.user.isAdmin;
+    const is_owner = false;
 
     if (!title || !artist) {
       res.status(400).json({ error: 'Judul lagu dan nama penyanyi wajib diisi.' });
@@ -2168,17 +2222,15 @@ async function startServer() {
 
   // Control Player & Queue with Host Lock Validation
   app.post('/api/guilds/:guildId/music/control', (req, res) => {
+    const session = requireAuthSession(req, res);
+    if (!session) return;
     const { guildId } = req.params;
-    const {
-      action,
-      value,
-      item_id,
-      actor_id = OWNER_DISCORD_ID,
-      actor_name = 'Aetheriaaa',
-      user_roles = [],
-      is_admin = false,
-      is_owner = false,
-    } = req.body;
+    const { action, value, item_id } = req.body;
+    const actor_id = session.user.id;
+    const actor_name = session.user.name;
+    const user_roles = session.user.hasDjRole ? ['role-dj'] : [];
+    const is_admin = session.user.isAdmin;
+    const is_owner = false;
 
     const st = getOrCreatePlayerState(guildId);
     const targetItem = item_id ? st.queue.find((i) => i.item_id === item_id) : undefined;
@@ -2978,18 +3030,8 @@ END:VCALENDAR`;
   });
 
   app.post('/api/guilds/:guildId/rpg/activity', (req, res) => {
-    const active = getSessionFromRequest(req);
-    const check = canAccessOwnerResources({
-      isOwner: Boolean(active?.user.isOwner) && req.body?.is_owner !== false,
-      sessionToken: active?.session_token || null,
-    });
-    if (!check.allowed) {
-      res.status(403).json({
-        error:
-          'Akses Ditolak: Fitur Uji Aktivitas & Simulasi EXP hanya dapat diakses oleh Bot Owner (Anti-Spam/Dupe Protection).',
-      });
-      return;
-    }
+    const active = requireAdminSession(req, res);
+    if (!active) return;
 
     const { guildId } = req.params;
     const {
@@ -3099,17 +3141,10 @@ END:VCALENDAR`;
     res.json({ ok: true });
   });
 
-  // Super-Admin Hub Endpoints (Strictly Protected by Owner Session Verification)
+  // Admin Hub Endpoints (Protected by Server Admin Session Verification)
   app.get('/api/admin/metrics', async (req, res) => {
-    const active = getSessionFromRequest(req);
-    const check = canAccessOwnerResources({
-      isOwner: Boolean(active?.user.isOwner) && req.query.is_owner !== 'false',
-      sessionToken: active?.session_token || null,
-    });
-    if (!check.allowed) {
-      res.status(403).json({ error: check.reason });
-      return;
-    }
+    const active = requireAdminSession(req, res);
+    if (!active) return;
 
     const mem = process.memoryUsage();
     const dbSize = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
@@ -3144,15 +3179,8 @@ END:VCALENDAR`;
   });
 
   app.post('/api/admin/backup', async (req, res) => {
-    const active = getSessionFromRequest(req);
-    const check = canAccessOwnerResources({
-      isOwner: Boolean(active?.user.isOwner) && req.body?.is_owner !== false,
-      sessionToken: active?.session_token || null,
-    });
-    if (!check.allowed) {
-      res.status(403).json({ error: check.reason });
-      return;
-    }
+    const active = requireAdminSession(req, res);
+    if (!active) return;
     try {
       const { stdout } = await execFileAsync('python3', ['-m', 'app.cli_bridge', 'backup'], {
         cwd: ATHENAA_DIR,
@@ -3167,15 +3195,8 @@ END:VCALENDAR`;
   });
 
   app.post('/api/admin/yt-dlp', async (req, res) => {
-    const active = getSessionFromRequest(req);
-    const check = canAccessOwnerResources({
-      isOwner: Boolean(active?.user.isOwner) && req.body?.is_owner !== false,
-      sessionToken: active?.session_token || null,
-    });
-    if (!check.allowed) {
-      res.status(403).json({ error: check.reason });
-      return;
-    }
+    const active = requireAdminSession(req, res);
+    if (!active) return;
     const { perform_update = false } = req.body;
     try {
       const args = ['-m', 'app.cli_bridge', 'ytdlp'];
@@ -3191,15 +3212,8 @@ END:VCALENDAR`;
   });
 
   app.post('/api/admin/run-tests', async (req, res) => {
-    const active = getSessionFromRequest(req);
-    const check = canAccessOwnerResources({
-      isOwner: Boolean(active?.user.isOwner),
-      sessionToken: active?.session_token || null,
-    });
-    if (!check.allowed) {
-      res.status(403).json({ error: check.reason });
-      return;
-    }
+    const active = requireAdminSession(req, res);
+    if (!active) return;
     try {
       const { stdout } = await execFileAsync('python3', ['-m', 'app.cli_bridge', 'test'], {
         cwd: ATHENAA_DIR,
@@ -3233,15 +3247,8 @@ END:VCALENDAR`;
   ];
 
   app.get('/api/python-codebase', (req, res) => {
-    const active = getSessionFromRequest(req);
-    const check = canAccessOwnerResources({
-      isOwner: Boolean(active?.user.isOwner),
-      sessionToken: active?.session_token || null,
-    });
-    if (!check.allowed) {
-      res.status(403).json({ error: check.reason });
-      return;
-    }
+    const active = requireAdminSession(req, res);
+    if (!active) return;
 
     const requestedFile = String(req.query.file || 'app/main.py');
     const match = PYTHON_FILES_MANIFEST.find((f) => f.path === requestedFile) || PYTHON_FILES_MANIFEST[0];
@@ -3256,15 +3263,8 @@ END:VCALENDAR`;
   });
 
   app.get('/api/python-codebase/download-zip', async (req, res) => {
-    const active = getSessionFromRequest(req);
-    const check = canAccessOwnerResources({
-      isOwner: Boolean(active?.user.isOwner),
-      sessionToken: active?.session_token || null,
-    });
-    if (!check.allowed) {
-      res.status(403).json({ error: check.reason });
-      return;
-    }
+    const active = requireAdminSession(req, res);
+    if (!active) return;
 
     try {
       const { stdout } = await execFileAsync('python3', ['-m', 'app.cli_bridge', 'zip'], {
