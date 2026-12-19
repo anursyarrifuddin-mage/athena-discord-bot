@@ -32,6 +32,7 @@ export interface MoodleEnvStatus {
 interface AcademyAndModulesViewProps {
   subTab: 'academy' | 'modules';
   guildId: string;
+  sessionToken?: string;
   tasks: AcademicTask[];
   attachments: TaskAttachment[];
   reminders: ReminderDelivery[];
@@ -43,6 +44,7 @@ interface AcademyAndModulesViewProps {
 const AcademyAndModulesViewComponent: React.FC<AcademyAndModulesViewProps> = ({
   subTab,
   guildId,
+  sessionToken = '',
   tasks,
   attachments,
   reminders,
@@ -163,7 +165,11 @@ const AcademyAndModulesViewComponent: React.FC<AcademyAndModulesViewProps> = ({
     const isoDeadline = new Date(deadlineDate).toISOString();
     const resp = await fetch(`/api/guilds/${guildId}/tasks`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+      },
       body: JSON.stringify({
         course_name: courseName.trim(),
         title: taskTitle.trim(),
@@ -190,7 +196,11 @@ const AcademyAndModulesViewComponent: React.FC<AcademyAndModulesViewProps> = ({
     try {
       const resp = await fetch(`/api/guilds/${guildId}/tasks/sync-ics`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+        },
         body: JSON.stringify({
           ical_url: moodleIcalUrl.trim(),
           moodle_base_url: moodleBaseUrl.trim(),
@@ -214,14 +224,22 @@ const AcademyAndModulesViewComponent: React.FC<AcademyAndModulesViewProps> = ({
   };
 
   const handleToggleComplete = async (taskId: string) => {
-    const resp = await fetch(`/api/tasks/${taskId}/toggle`, { method: 'POST' });
+    const resp = await fetch(`/api/tasks/${taskId}/toggle`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+    });
     if (resp.ok) {
       onRefreshTasks();
     }
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    const resp = await fetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
+    const resp = await fetch(`/api/tasks/${taskId}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+    });
     if (resp.ok) {
       onNotify('Tugas berhasil dihapus.');
       onRefreshTasks();
@@ -242,7 +260,11 @@ const AcademyAndModulesViewComponent: React.FC<AcademyAndModulesViewProps> = ({
 
       const resp = await fetch(`/api/guilds/${guildId}/modules/upload`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+        },
         body: JSON.stringify({
           task_id: selectedTaskId || tasks[0]?.task_id || 'tsk-jarkom-01',
           filename: targetFilename,

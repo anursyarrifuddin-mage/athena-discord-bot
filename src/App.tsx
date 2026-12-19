@@ -154,12 +154,12 @@ function LegacyDashboardApp() {
         id: user.id,
         name: user.name,
         roleLabel: user.roleLabel,
-        roles: (user.isOwner || user.isAdmin) ? ['role-admin'] : user.hasDjRole ? ['role-dj'] : [],
-        isAdmin: Boolean(user.isAdmin || user.isOwner),
-        isOwner: Boolean(user.isOwner || user.isAdmin),
+        roles: user.isAdmin ? ['role-admin'] : user.hasDjRole ? ['role-dj'] : [],
+        isAdmin: Boolean(user.isAdmin),
+        isOwner: false,
       });
       setShowLoginModal(false);
-      if (!user.isOwner) {
+      if (!user.isAdmin) {
         setActiveTab((prev) => (prev === 'admin' || prev === 'codebase' ? 'overview' : prev));
       }
     },
@@ -178,7 +178,7 @@ function LegacyDashboardApp() {
     const storedToken = urlTok || window.localStorage.getItem('athenaa_session_token') || '';
     const url = storedToken
       ? `/api/auth/session?session_token=${encodeURIComponent(storedToken)}`
-      : '/api/auth/session?auto_bootstrap=1';
+      : '/api/auth/session';
 
     fetch(url, {
       credentials: 'include',
@@ -331,7 +331,10 @@ function LegacyDashboardApp() {
 
   const fetchGuilds = useCallback(async () => {
     try {
-      const resp = await fetch('/api/guilds');
+      const resp = await fetch('/api/guilds', {
+        credentials: 'include',
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+      });
       if (resp.ok) {
         const data = await resp.json();
         const list: GuildSettings[] = Array.isArray(data.guilds) ? data.guilds : [];
@@ -345,18 +348,24 @@ function LegacyDashboardApp() {
     } catch {
       // Ignore transient network failure
     }
-  }, []);
+  }, [sessionToken]);
 
   const fetchMusicState = useCallback(async (guildId: string) => {
-    const resp = await fetch(`/api/guilds/${guildId}/music/state`);
+    const resp = await fetch(`/api/guilds/${guildId}/music/state`, {
+      credentials: 'include',
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+    });
     if (resp.ok) {
       const data = await resp.json();
       setMusicState(data);
     }
-  }, []);
+  }, [sessionToken]);
 
   const fetchTasks = useCallback(async (guildId: string) => {
-    const resp = await fetch(`/api/guilds/${guildId}/tasks`);
+    const resp = await fetch(`/api/guilds/${guildId}/tasks`, {
+      credentials: 'include',
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+    });
     if (resp.ok) {
       const data = await resp.json();
       setTasks(data.tasks || []);
@@ -366,16 +375,19 @@ function LegacyDashboardApp() {
         setMoodleEnv(data.moodle_env);
       }
     }
-  }, []);
+  }, [sessionToken]);
 
   const fetchRpg = useCallback(async (guildId: string) => {
-    const resp = await fetch(`/api/guilds/${guildId}/rpg`);
+    const resp = await fetch(`/api/guilds/${guildId}/rpg`, {
+      credentials: 'include',
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+    });
     if (resp.ok) {
       const data = await resp.json();
       setLeaderboard(data.leaderboard || []);
       setAfkList(data.afk_list || []);
     }
-  }, []);
+  }, [sessionToken]);
 
   useEffect(() => {
     fetchGuilds();
@@ -399,7 +411,9 @@ function LegacyDashboardApp() {
     const connectWs = () => {
       if (unmounted) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const wsParams = new URLSearchParams({ guild_id: selectedGuildId });
+      if (sessionToken) wsParams.set('session_token', sessionToken);
+      ws = new WebSocket(`${proto}//${window.location.host}/ws?${wsParams.toString()}`);
 
       ws.onopen = () => {
         if (!unmounted) setWsConnected(true);
@@ -452,7 +466,7 @@ function LegacyDashboardApp() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [selectedGuildId, fetchMusicState]);
+  }, [selectedGuildId, sessionToken, fetchMusicState]);
 
   useEffect(() => {
     audioEngine.setVolume(musicState.volume);
@@ -774,7 +788,12 @@ function LegacyDashboardApp() {
     },
   ];
 
-  const isAuthenticatedOwner = Boolean(sessionToken) && activeActor.isOwner;
+  const isAuthenticatedOwner =
+    Boolean(sessionToken) &&
+    Boolean(
+      (currentGuildSettings as unknown as { is_guild_admin?: boolean } | null)?.is_guild_admin ??
+        activeActor.isAdmin
+    );
 
   const visibleNavItems = navItems.filter((item) => {
     if (item.ownerOnly && !isAuthenticatedOwner) return false;
@@ -1493,7 +1512,11 @@ function LegacyDashboardApp() {
                               : `Tandai selesai ${t.title}`
                           }
                           onClick={async () => {
-                            await fetch(`/api/tasks/${t.task_id}/toggle`, { method: 'POST' });
+                            await fetch(`/api/tasks/${t.task_id}/toggle`, {
+                              method: 'POST',
+                              credentials: 'include',
+                              headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+                            });
                             fetchTasks(selectedGuildId);
                           }}
                           className="text-[#B3B3B3] hover:text-[#10B981] transition-colors"
@@ -1554,6 +1577,7 @@ function LegacyDashboardApp() {
               <AcademyAndModulesView
                 subTab={activeTab}
                 guildId={selectedGuildId}
+                sessionToken={sessionToken}
                 tasks={tasks}
                 attachments={attachments}
                 reminders={reminders}

@@ -95,7 +95,10 @@ const MusicAndLyricsViewComponent: React.FC<MusicAndLyricsViewProps> = ({
 
   const loadLibrary = async () => {
     try {
-      const resp = await fetch(`/api/guilds/${guildId}/library`);
+      const resp = await fetch(`/api/guilds/${guildId}/library`, {
+        credentials: 'include',
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+      });
       if (resp.ok) {
         const data = await resp.json();
         setFavorites(data.favorites || []);
@@ -322,7 +325,11 @@ const MusicAndLyricsViewComponent: React.FC<MusicAndLyricsViewProps> = ({
     }
     const resp = await fetch(`/api/guilds/${guildId}/playlists/save-queue`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+      },
       body: JSON.stringify({
         name: newPlaylistName.trim(),
         description: newPlaylistDesc.trim(),
@@ -849,7 +856,11 @@ const MusicAndLyricsViewComponent: React.FC<MusicAndLyricsViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      await fetch(`/api/favorites/${fav.favorite_id}`, { method: 'DELETE' });
+                      await fetch(`/api/favorites/${fav.favorite_id}`, {
+                        method: 'DELETE',
+                        credentials: 'include',
+                        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+                      });
                       loadLibrary();
                     }}
                     className="p-1.5 rounded-full bg-[#282828] hover:bg-rose-900/60 text-[#B3B3B3] hover:text-rose-200"
@@ -972,7 +983,11 @@ const MusicAndLyricsViewComponent: React.FC<MusicAndLyricsViewProps> = ({
                       onClick={async () => {
                         const resp = await fetch(
                           `/api/guilds/${guildId}/playlists/${pl.playlist_id}/play`,
-                          { method: 'POST' }
+                          {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+                          }
                         );
                         if (resp.ok) {
                           onNotify(`Memuat playlist "${String(pl.name)}" ke antrean server.`);
@@ -987,6 +1002,8 @@ const MusicAndLyricsViewComponent: React.FC<MusicAndLyricsViewProps> = ({
                       onClick={async () => {
                         await fetch(`/api/guilds/${guildId}/playlists/${pl.playlist_id}`, {
                           method: 'DELETE',
+                          credentials: 'include',
+                          headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
                         });
                         loadLibrary();
                       }}

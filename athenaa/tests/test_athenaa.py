@@ -908,9 +908,22 @@ END:VCALENDAR"""
             start_or_sync_voice_playback=lambda *a, **kw: None,
         )
 
+        from app.web.routes.api import _issue_single_discord_session
+        sess_iso = _issue_single_discord_session(
+            user_id="844174494099701780",
+            username="Aetheriaaa",
+            discord_tag="@filisim",
+            role_label="Admin Server",
+            is_admin=True,
+            user_guild_ids=["1428666546942902294", "1404865078112550922"],
+            user_admin_guild_ids=["1428666546942902294", "1404865078112550922"],
+        )
+        headers_iso = {"Authorization": f"Bearer {sess_iso['session_token']}"}
+
         # 3. Attempting to play on TK1GACORKINK while only in voice on 'some fineshyt' MUST BE REJECTED (400)
         resp_cross_guild = client.post(
             "/api/guilds/1428666546942902294/music/play",
+            headers=headers_iso,
             json={
                 "title": "Ain't in LA",
                 "artist": "Adela",
@@ -928,6 +941,7 @@ END:VCALENDAR"""
         # 4. Playing on 'some fineshyt' (where user IS in voice 'Lounge') MUST SUCCEED (200)
         resp_same_guild = client.post(
             "/api/guilds/1404865078112550922/music/play",
+            headers=headers_iso,
             json={
                 "title": "Ain't in LA",
                 "artist": "Adela",
@@ -1727,6 +1741,8 @@ END:VCALENDAR"""
         gid = "1428666546942902294"
 
         # 1. Real-Time Web Control untuk DSP Filter ('bassboost', 'nightcore') & Clear Queue
+        from app.services.queue_service import queue_service as _qs_v62
+        _qs_v62.get_state(gid).host_user_id = ""
         resp_f = client.post(
             f"/api/guilds/{gid}/music/control",
             json={"action": "filter", "value": "bassboost"},
@@ -1894,16 +1910,27 @@ END:VCALENDAR"""
         anon_patch = client.patch("/api/guilds/2001/settings", json={"automod_badwords_enabled": 0})
         self.assertEqual(anon_patch.status_code, 401)
 
-        sess_non_owner_adm = _issue_single_discord_session(
+        sess_guild_adm = _issue_single_discord_session(
             user_id="333333", username="ServerAdm", discord_tag="@sadm",
             role_label="Admin Server", is_admin=True, is_owner=False,
             user_guild_ids=["2001"], user_admin_guild_ids=["2001"],
         )
         resp_admin_metrics = client.get(
-            "/api/admin/metrics",
-            headers={"Authorization": f"Bearer {sess_non_owner_adm['session_token']}"},
+            "/api/admin/metrics?guild_id=2001",
+            headers={"Authorization": f"Bearer {sess_guild_adm['session_token']}"},
         )
-        self.assertEqual(resp_admin_metrics.status_code, 403)
+        self.assertEqual(resp_admin_metrics.status_code, 200)
+
+        sess_regular_member = _issue_single_discord_session(
+            user_id="444444", username="RegularMem", discord_tag="@regmem",
+            role_label="Member", is_admin=False, is_owner=False,
+            user_guild_ids=["2001"], user_admin_guild_ids=[],
+        )
+        resp_member_metrics = client.get(
+            "/api/admin/metrics?guild_id=2001",
+            headers={"Authorization": f"Bearer {sess_regular_member['session_token']}"},
+        )
+        self.assertEqual(resp_member_metrics.status_code, 403)
 
         # 2. A-04: Local file read blocked on /music/stream
         from app.services.queue_service import queue_service
