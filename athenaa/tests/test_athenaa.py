@@ -1940,7 +1940,10 @@ END:VCALENDAR"""
             source_type="radio", source_url="", stream_url="/etc/passwd",
             requester_id="333333", requester_name="ServerAdm", play_now=True, is_admin=True,
         )
-        resp_stream = client.get("/api/guilds/2001/music/stream")
+        resp_stream = client.get(
+            "/api/guilds/2001/music/stream",
+            headers={"Authorization": f"Bearer {sess_guild_adm['session_token']}"},
+        )
         self.assertEqual(resp_stream.status_code, 403)
         st_sec.current_track = None
 

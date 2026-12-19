@@ -2220,6 +2220,16 @@ def create_fastapi_app():
                 },
             )
 
+        await rate_limit_dependency(request)
+        _require_guild_session(request, guild_id=guild_id)
+
+        from app.security.validators import build_safe_url_opener, validate_external_url
+
+        if q and "://" in q:
+            ok_q, reason_q = validate_external_url(q, resolve_dns=True)
+            if not ok_q:
+                raise HTTPException(status_code=403, detail=f"Query stream ditolak filter keamanan SSRF: {reason_q}")
+
         st = queue_service.get_state(guild_id)
         target_track = None
         if item_id:
@@ -2279,13 +2289,12 @@ def create_fastapi_app():
         if not raw_stream_url:
             raise HTTPException(status_code=404, detail="Stream audio belum tersedia untuk lagu ini.")
 
-        from app.security.validators import validate_external_url
         if Path(raw_stream_url).is_file():
             try:
                 from app.services.music_service import _LOCAL_AUDIO_CACHE_DIR
                 allowed_cache_dir = Path(_LOCAL_AUDIO_CACHE_DIR).resolve()
                 resolved_stream_p = Path(raw_stream_url).resolve()
-                if not str(resolved_stream_p).startswith(str(allowed_cache_dir)):
+                if not resolved_stream_p.is_relative_to(allowed_cache_dir):
                     raise HTTPException(status_code=403, detail="Akses file lokal ditolak.")
             except HTTPException:
                 raise
@@ -2316,16 +2325,20 @@ def create_fastapi_app():
         if not ok_url:
             raise HTTPException(status_code=403, detail=f"URL stream ditolak filter keamanan SSRF: {reason_url}")
 
+        safe_opener = build_safe_url_opener()
+
         def _open_upstream(stream_target: str):
             upstream_req = urllib.request.Request(
                 stream_target,
                 headers=req_headers,
                 method="HEAD" if request.method == "HEAD" else "GET",
             )
-            return urllib.request.urlopen(upstream_req, timeout=12.0)
+            return safe_opener.open(upstream_req, timeout=12.0)
 
         try:
             upstream_resp = await asyncio.to_thread(_open_upstream, raw_stream_url)
+        except ValueError as ssrf_exc:
+            raise HTTPException(status_code=403, detail=str(ssrf_exc))
         except Exception:
             # Jika URL stream googlevideo sudah kedaluwarsa, ekstrak ulang 1x
             if target_track is not None and target_track.source_type != "radio":
@@ -2340,9 +2353,14 @@ def create_fastapi_app():
                 info_retry = await asyncio.to_thread(extract_playable_stream_ytdlp, extract_q)
                 if info_retry and info_retry.get("stream_url"):
                     raw_stream_url = str(info_retry["stream_url"])
+                    ok_retry, reason_retry = validate_external_url(raw_stream_url, resolve_dns=True)
+                    if not ok_retry:
+                        raise HTTPException(status_code=403, detail=f"URL stream ditolak filter keamanan SSRF: {reason_retry}")
                     target_track.stream_url = raw_stream_url
                     try:
                         upstream_resp = await asyncio.to_thread(_open_upstream, raw_stream_url)
+                    except ValueError as ssrf_exc2:
+                        raise HTTPException(status_code=403, detail=str(ssrf_exc2))
                     except Exception as exc2:
                         raise HTTPException(status_code=502, detail=f"Gagal memuat stream audio: {exc2}")
                 else:
@@ -2886,6 +2904,11 @@ def create_fastapi_app():
                 )
             elif body.action == "ambience":
                 amb_tema = str(body.value or "rain").strip().lower()
+                if amb_tema not in ("rain", "cafe", "lofi", "night_coding", "piano"):
+                    return JSONResponse(
+                        status_code=400,
+                        content={"error": "Tema ambience tidak valid. Gunakan: rain, cafe, lofi, night_coding, atau piano."},
+                    )
                 amb_url = settings.get_ambience_url(amb_tema)
                 cand_amb = await asyncio.to_thread(resolve_direct_youtube_video_link, amb_url)
                 if cand_amb:
@@ -3773,7 +3796,7 @@ def create_fastapi_app():
         if (
             full_path
             and full_path not in ("404.html", "index.html", "home.html", "commands.html", "crypto.html")
-            and str(candidate).startswith(str(STATIC_DIR.resolve()))
+            and candidate.is_relative_to(STATIC_DIR.resolve())
             and candidate.is_file()
         ):
             return FileResponse(str(candidate), headers=no_cache_headers)

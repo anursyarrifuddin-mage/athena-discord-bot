@@ -204,6 +204,24 @@ def _http_get_text(url: str, timeout: float = 8.0) -> str:
         return resp.read().decode("utf-8", errors="ignore")
 
 
+def safe_unshorten_url(url: str, timeout: float = 8.0) -> str:
+    """Menelusuri tujuan asli tautan pendek dengan proteksi SSRF pada setiap hop HTTP redirect."""
+    from app.security.validators import build_safe_url_opener, validate_external_url
+
+    cleaned = (url or "").strip()
+    ok, reason = validate_external_url(cleaned, resolve_dns=True)
+    if not ok:
+        raise ValueError(reason)
+    opener = build_safe_url_opener()
+    req = urllib.request.Request(cleaned, headers={"User-Agent": "AthenaaBot/1.6"}, method="HEAD")
+    with opener.open(req, timeout=timeout) as resp:
+        final_url = resp.geturl()
+    ok_final, reason_final = validate_external_url(final_url, resolve_dns=True)
+    if not ok_final:
+        raise ValueError(reason_final)
+    return final_url
+
+
 from app.bot.social_commands import (
     EMOTE_ACTIONS,
     NEKOSBEST_USER_AGENT,
@@ -1061,22 +1079,8 @@ def register_allinone_commands(
             await interaction.response.send_message("Masukkan URL lengkap dengan `https://`.", ephemeral=True)
             return
         await interaction.response.defer()
-        def _resolve() -> str:
-            import ipaddress
-            import socket
-            parsed = urllib.parse.urlparse(u)
-            host = (parsed.hostname or "").strip().lower()
-            if not host or host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.endswith(".local"):
-                raise ValueError("Host internal/lokal diblokir demi keamanan.")
-            for fam, _, _, _, sockaddr in socket.getaddrinfo(host, None):
-                ip_obj = ipaddress.ip_address(sockaddr[0])
-                if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
-                    raise ValueError("Alamat IP internal diblokir demi keamanan.")
-            req = urllib.request.Request(u, headers={"User-Agent": "AthenaaBot/8.5"}, method="HEAD")
-            with urllib.request.urlopen(req, timeout=8) as r:
-                return r.geturl()
         try:
-            final_url = await asyncio.to_thread(_resolve)
+            final_url = await asyncio.to_thread(safe_unshorten_url, u, 8.0)
             emb = make_embed(title="Link Unshortener", description=f"**Asal:** `{u}`\n**Tujuan Asli:** `{final_url}`", color=0x9E7EB5, category_label="Athenaa Utility")
             await interaction.followup.send(embed=emb)
         except Exception as exc:
