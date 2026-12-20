@@ -101,6 +101,19 @@ HASHTAG_SPAM_RE = re.compile(r"(#\w+.*#\w+|#(viral|trending|fyp|shorts|tiktok|jj
 
 OFFICIAL_LYRIC_VIDEO_RE = re.compile(r"\bofficial\s+lyrics?\s*(?:video)?\b", re.IGNORECASE)
 
+AUDIO_ALTERING_VARIANT_RE = re.compile(
+    r"\b("
+    r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|fast\s*version|"
+    r"slowed(?:\s*down)?|slow\s*down|reverb|nightcore|daycore|chipmunk|pitched(?:\s*(?:up|down))?|"
+    r"remix|remixed|dj|bass[\s\-]*boost(?:ed)?|jedag[\s\-]*jedug|jj|"
+    r"koplo|dangdut|funkot|fvnky|breakbeat|phonk|hardstyle|"
+    r"8d(?:\s*audio)?|mashup|bootleg|karaoke|instrumental|off\s*vocal|no\s*vocal|"
+    r"tiktok\s*version|tik\s*tok\s*version|versi\s*tiktok|lofi\s*version|lo-fi\s*version|"
+    r"piano\s*version|music\s*box|city\s*pop"
+    r")\b",
+    re.IGNORECASE,
+)
+
 
 def _is_unwanted_variant_or_spam(title: str, artist: str = "") -> bool:
     """Mendeteksi apakah kandidat lagu adalah versi DJ/Remix/Slowed/TikTok/Cover, re-uploader lirik, atau spam hashtag."""
@@ -839,6 +852,7 @@ def _search_youtube_with_views(
     studio_master_only: bool = False,
     _allow_spellcheck_retry: bool = True,
     exact_query: bool = False,
+    expected_duration_sec: int = 0,
 ) -> List[Tuple[int, TrackCandidate]]:
     """
     Mencari single track musik di YouTube Music (mengutamakan '- Topic' Art Track & Official Audio)
@@ -875,6 +889,8 @@ def _search_youtube_with_views(
     scored_results: List[Tuple[int, TrackCandidate]] = []
     seen_base_titles: Set[str] = set()
     best_by_base_key: Dict[str, Tuple[int, TrackCandidate]] = {}
+    query_wants_altered = bool(AUDIO_ALTERING_VARIANT_RE.search(core_user_query))
+    fallback_altered_by_key: Dict[str, Tuple[int, TrackCandidate]] = {}
 
     try:
         req = urllib.request.Request(
@@ -974,6 +990,7 @@ def _search_youtube_with_views(
                 is_mv = bool(MUSIC_VIDEO_INDICATOR_RE.search(raw_title))
                 is_official_audio_tag = "official audio" in raw_low
                 is_official_lyric_tag = bool(OFFICIAL_LYRIC_VIDEO_RE.search(raw_title))
+                is_unrequested_altered = (not query_wants_altered) and bool(AUDIO_ALTERING_VARIANT_RE.search(raw_title))
 
                 # Bobot relevansi judul+artis (utama) + popularitas logaritmik + kualitas studio
                 view_log_bonus = int(math.log10(max(10, views)) * 450_000) if views > 0 else 0
@@ -996,6 +1013,15 @@ def _search_youtube_with_views(
                 if is_mv:
                     popularity_score -= 3_000_000
 
+                if expected_duration_sec > 0 and duration_sec > 0:
+                    dur_diff = abs(duration_sec - expected_duration_sec)
+                    if dur_diff <= 8:
+                        popularity_score += 6_000_000
+                    elif dur_diff <= 18:
+                        popularity_score += 2_000_000
+                    elif dur_diff >= 28:
+                        popularity_score -= 8_000_000
+
                 cand_obj = TrackCandidate(
                     title=song_title,
                     artist=artist_name,
@@ -1010,13 +1036,21 @@ def _search_youtube_with_views(
                     quality_score=popularity_score,
                 )
 
+                # Varian audio berubah kecepatan/pitch/remix tidak diminta: jangan pernah menimpa versi normal atau meracuni cache!
+                if is_unrequested_altered:
+                    alt_score = popularity_score - 25_000_000
+                    prev_alt = fallback_altered_by_key.get(base_key)
+                    if prev_alt is None or alt_score > prev_alt[0]:
+                        fallback_altered_by_key[base_key] = (alt_score, cand_obj)
+                    continue
+
                 # Deduplikasi cerdas berdasarkan SKOR TERTINGGI & durasi studio (bukan first-seen!)
                 prev_entry = best_by_base_key.get(base_key)
                 if prev_entry is not None:
                     prev_score, prev_cand = prev_entry
                     # Jika salah satu versi >= 40 detik lebih panjang dari versi studio lainnya (ciri khas MV dengan intro drama),
                     # beri penalti pada versi yang lebih panjang dan bonus pada versi studio yang lebih ringkas!
-                    if prev_cand.duration_sec > 0 and duration_sec > 0:
+                    if expected_duration_sec <= 0 and prev_cand.duration_sec > 0 and duration_sec > 0:
                         if prev_cand.duration_sec - duration_sec >= 40 and not is_mv:
                             popularity_score += 3_000_000
                         elif duration_sec - prev_cand.duration_sec >= 40 and not (is_topic_master or is_official_audio_tag):
@@ -1046,6 +1080,8 @@ def _search_youtube_with_views(
                     break
 
         scored_results.extend(best_by_base_key.values())
+        if not scored_results and fallback_altered_by_key:
+            scored_results.extend(fallback_altered_by_key.values())
 
         # Jika YouTube menyarankan koreksi typo (didYouMean) dan hasil saat ini sedikit, gabungkan dengan hasil koreksi
         if _allow_spellcheck_retry and corrected_q and len(scored_results) < 3:
@@ -1083,12 +1119,13 @@ def search_youtube_http(
     min_views: int = 0,
     prefer_popular: bool = True,
     exact_query: bool = False,
+    expected_duration_sec: int = 0,
 ) -> List[TrackCandidate]:
     cleaned = (query or "").strip()
     if not cleaned:
         return []
 
-    cache_key = f"{cleaned.lower()}::{limit}::{default_source_type}::{min_views}::{exact_query}"
+    cache_key = f"{cleaned.lower()}::{limit}::{default_source_type}::{min_views}::{exact_query}::{int(expected_duration_sec or 0)}"
     now_m = time.monotonic()
     cached_hit = _SEARCH_RESULT_CACHE.get(cache_key)
     if cached_hit and (now_m - cached_hit[0]) < _SEARCH_CACHE_TTL_SEC:
@@ -1101,6 +1138,7 @@ def search_youtube_http(
         min_views=min_views,
         studio_master_only=False,
         exact_query=exact_query,
+        expected_duration_sec=int(expected_duration_sec or 0),
     )
     if prefer_popular and len(scored_results) > 1:
         scored_results.sort(key=lambda x: x[0], reverse=True)
@@ -2469,7 +2507,11 @@ def extract_spotify_playlist_tracks(url_or_id: str, max_tracks: int = 50) -> Dic
     }
 
 
-def _to_safe_ytdlp_target(query_or_url: str, studio_master_mode: bool = False) -> str:
+def _to_safe_ytdlp_target(
+    query_or_url: str,
+    studio_master_mode: bool = False,
+    expected_duration_sec: int = 0,
+) -> str:
     """
     Mengubah input menjadi target URL video tunggal (https://www.youtube.com/watch?v=VIDEO_ID)
     melalui pencarian YouTube Music tahan-typo agar yt-dlp mengekstrak dalam < 1.5 detik!
@@ -2483,7 +2525,13 @@ def _to_safe_ytdlp_target(query_or_url: str, studio_master_mode: bool = False) -
 
     known_vid = _extract_vid_from_url_or_registry(cleaned)
     if known_vid and len(known_vid) == 11:
-        return f"https://www.youtube.com/watch?v={known_vid}"
+        if expected_duration_sec > 0:
+            reg_meta = _lookup_registered_meta(cleaned)
+            reg_dur = int((reg_meta or {}).get("duration_sec") or 0)
+            if reg_dur <= 0 or abs(reg_dur - expected_duration_sec) <= 20:
+                return f"https://www.youtube.com/watch?v={known_vid}"
+        else:
+            return f"https://www.youtube.com/watch?v={known_vid}"
 
     slug = _clean_search_slug(cleaned)
     is_spotify = False
@@ -2503,7 +2551,12 @@ def _to_safe_ytdlp_target(query_or_url: str, studio_master_mode: bool = False) -
 
     if is_spotify or not (cleaned.startswith("http://") or cleaned.startswith("https://")):
         for variant in _generate_typo_tolerant_queries(slug)[:2]:
-            verified_hits = search_youtube_http(variant, limit=3, default_source_type="spotify_matched")
+            verified_hits = search_youtube_http(
+                variant,
+                limit=5,
+                default_source_type="spotify_matched",
+                expected_duration_sec=int(expected_duration_sec or 0),
+            )
             if verified_hits:
                 v_vid = _extract_vid_from_url_or_registry(
                     verified_hits[0].source_url,
@@ -3147,7 +3200,10 @@ def _try_cache_youtube_audio_file(
         pass
     return None
 
-def extract_playable_stream_ytdlp(query_or_url: str) -> Optional[Dict[str, object]]:
+def extract_playable_stream_ytdlp(
+    query_or_url: str,
+    expected_duration_sec: int = 0,
+) -> Optional[Dict[str, object]]:
     """
     Mengekstrak URL stream audio langsung dari target yang sudah terverifikasi:
     1. Subprocess yt-dlp pada target tunggal (selesai < 1.5 detik).
@@ -3160,12 +3216,15 @@ def extract_playable_stream_ytdlp(query_or_url: str) -> Optional[Dict[str, objec
     if not cleaned_in:
         return None
 
+    exp_dur = max(0, int(expected_duration_sec or 0))
+    cache_in_key = f"{cleaned_in}::dur={exp_dur}" if exp_dur > 0 else cleaned_in
+
     now_mono = time.monotonic()
-    cached = _STREAM_EXTRACT_CACHE.get(cleaned_in)
+    cached = _STREAM_EXTRACT_CACHE.get(cache_in_key)
     if cached and (now_mono - cached[0]) < _STREAM_CACHE_TTL_SEC:
         return dict(cached[1])
 
-    target = _to_safe_ytdlp_target(cleaned_in)
+    target = _to_safe_ytdlp_target(cleaned_in, expected_duration_sec=exp_dur)
     cached_t = _STREAM_EXTRACT_CACHE.get(target)
     if cached_t and (now_mono - cached_t[0]) < _STREAM_CACHE_TTL_SEC:
         return dict(cached_t[1])
@@ -3248,7 +3307,7 @@ def extract_playable_stream_ytdlp(query_or_url: str) -> Optional[Dict[str, objec
                 # (atau jika live stream durasi 0). Jika gagal download (kemungkinan 403),
                 # coba profil client berikutnya dulu!
                 if cached_local or dur_sec <= 0:
-                    _STREAM_EXTRACT_CACHE.set(cleaned_in, (now_mono, result))
+                    _STREAM_EXTRACT_CACHE.set(cache_in_key, (now_mono, result))
                     _STREAM_EXTRACT_CACHE.set(target, (now_mono, result))
                     return dict(result)
 
@@ -3310,7 +3369,7 @@ def extract_playable_stream_ytdlp(query_or_url: str) -> Optional[Dict[str, objec
                     "acodec": str(cand.get("acodec") or ""),
                 }
                 if cached_local_fb or dur_sec <= 0:
-                    _STREAM_EXTRACT_CACHE.set(cleaned_in, (now_mono, result))
+                    _STREAM_EXTRACT_CACHE.set(cache_in_key, (now_mono, result))
                     _STREAM_EXTRACT_CACHE.set(target, (now_mono, result))
                 return dict(result)
     except Exception:

@@ -1301,7 +1301,12 @@ def build_discord_bot(
                         and ("youtube.com/watch" in track.source_url or "youtu.be/" in track.source_url)
                         else f"ytsearch1:{track.title} {track.artist} official audio"
                     )
-                    info = await asyncio.to_thread(extract_playable_stream_ytdlp, target_query)
+                    expected_dur = int(track.duration_sec or 0) if track.source_type != "radio" else 0
+                    info = await asyncio.to_thread(
+                        extract_playable_stream_ytdlp,
+                        target_query,
+                        expected_dur,
+                    )
                     if info and info.get("stream_url") and not _needs_stream_extraction(str(info["stream_url"])):
                         stream_url = str(info["stream_url"])
                         track.stream_url = stream_url

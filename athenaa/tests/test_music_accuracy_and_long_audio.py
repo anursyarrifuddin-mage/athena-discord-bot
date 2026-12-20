@@ -19,6 +19,7 @@ from urllib.response import addinfourl
 from app.services.music_service import (
     _SEARCH_RESULT_CACHE,
     _TRACK_META_REGISTRY,
+    _to_safe_ytdlp_target,
     search_songs_with_singer,
 )
 
@@ -169,6 +170,41 @@ class TestMusicAccuracyAndLongAudio(unittest.TestCase):
         # 3. client.py memakai probesize >= 256k & bufsize 1024k untuk file lokal panjang
         self.assertNotIn("-probesize 64k", client_src)
 
+
+
+    def test_5_magnetic_illit_spotify_playlist_never_plays_sped_up(self) -> None:
+        fake_html = _fake_yt_search_html([
+            {
+                "id": "spedup00001",
+                "title": "Magnetic (Sped Up)",
+                "channel": "ILLIT - Topic",
+                "dur": "2:04",
+                "views": "45.000.000 x ditonton",
+            },
+            {
+                "id": "slowed00002",
+                "title": "Magnetic (Slowed Down)",
+                "channel": "ILLIT - Topic",
+                "dur": "3:15",
+                "views": "20.000.000 x ditonton",
+            },
+            {
+                "id": "normal00003",
+                "title": "Magnetic",
+                "channel": "ILLIT - Topic",
+                "dur": "2:40",
+                "views": "30.000.000 x ditonton",
+            },
+        ])
+
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_html)):
+            # 1. Jalur Spotify Playlist (_to_safe_ytdlp_target dengan expected_duration_sec=160)
+            target_normal = _to_safe_ytdlp_target("ytsearch1:Magnetic ILLIT official audio", expected_duration_sec=160)
+            self.assertIn("normal00003", target_normal, f"Harusnya pilih versi normal 2:40, malah dapat: {target_normal}")
+
+            # 2. Jika user MEMANG eksplisit minta sped up, tetap diizinkan
+            target_sped = _to_safe_ytdlp_target("ytsearch1:Magnetic ILLIT sped up official audio")
+            self.assertIn("spedup00001", target_sped, f"Request eksplisit sped up harus tetap jalan, dapat: {target_sped}")
 
 if __name__ == "__main__":
     unittest.main()
