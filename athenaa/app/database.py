@@ -11,7 +11,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Generator, Optional
+from typing import Any, Dict, Generator, Optional
 
 from app.config import settings
 
@@ -411,9 +411,7 @@ class DatabaseManager:
             conn.executemany("DELETE FROM favorites WHERE user_id = ?", [(u,) for u in dummy_users])
             conn.executemany("DELETE FROM playlists WHERE owner_user_id = ?", [(u,) for u in dummy_users])
 
-            # Pastikan mode_247 dan autoplay nonaktif (0) secara default
-            conn.execute("UPDATE guild_settings SET mode_247 = 0, autoplay = 0")
-            conn.execute("UPDATE music_sessions SET mode_247 = 0, autoplay = 0")
+            # Pertahankan preferensi mode_247 & autoplay yang sudah disimpan per-server (default kolom baru tetap 0)
             try:
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS system_migrations (migration_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
@@ -437,8 +435,6 @@ class DatabaseManager:
                     dj_role_id, timezone, mode_247, autoplay, updated_at
                 ) VALUES (?, ?, ?, ?, ?, 'Asia/Jakarta', 0, 0, ?)
                 ON CONFLICT(guild_id) DO UPDATE SET
-                    mode_247 = 0,
-                    autoplay = 0,
                     guild_name = CASE
                         WHEN guild_settings.guild_name IN ('Athenaa Server Utama', 'Informatika & Musik Hub (Server Utama)')
                         THEN excluded.guild_name

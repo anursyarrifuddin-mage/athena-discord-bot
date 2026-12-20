@@ -3876,12 +3876,12 @@ def build_discord_bot(
 
         if file_modul is not None:
             if getattr(file_modul, 'size', 0) > 15 * 1024 * 1024:
-                await interaction.response.send_message('⛔ Ukuran file modul melebihi batas maksimal 15 MB.', ephemeral=True)
+                await interaction.followup.send('⛔ Ukuran file modul melebihi batas maksimal 15 MB.', ephemeral=True)
                 return
             raw_bytes = await file_modul.read()
             ok, err_msg, stored_name = sanitize_and_validate_attachment(
                 file_modul.filename,
-                raw_bytes[:64] if raw_bytes else b"",
+                raw_bytes or b"",
                 max_mb=15,
             )
             if ok and len(raw_bytes) <= 15 * 1024 * 1024:

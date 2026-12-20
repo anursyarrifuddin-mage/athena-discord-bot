@@ -1392,6 +1392,15 @@ def create_fastapi_app():
         expose_headers=["Content-Range", "Accept-Ranges", "Content-Length", "Content-Type"],
     )
 
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        return response
+
     def _build_user_voice_map() -> Dict[str, Dict[str, Any]]:
         """
         Memetakan setiap user_id Discord yang sedang berada di Voice Channel
@@ -2471,6 +2480,15 @@ def create_fastapi_app():
                         detail="Akses Ditolak: Kamu berstatus Member biasa di server ini. Hanya Administrator Server yang dapat mengubah pengaturan server.",
                     )
         body = await request.json()
+        raw_ics_url = str(body.get("moodle_ics_url_encrypted") or "").strip()
+        if raw_ics_url:
+            from app.security.validators import validate_external_url
+            ok_ics, reason_ics = validate_external_url(raw_ics_url, resolve_dns=True)
+            if not ok_ics:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"URL iCal Moodle ditolak filter keamanan SSRF: {reason_ics}",
+                )
         now_iso = _utc_now()
         allowed_fields = (
             "music_channel_id",

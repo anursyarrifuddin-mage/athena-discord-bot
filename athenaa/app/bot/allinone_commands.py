@@ -1557,7 +1557,7 @@ def register_allinone_commands(
             exact = typed == sentence.lower()
             if exact:
                 try:
-                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(interaction.user.id), username=interaction.user.name, display_name=interaction.user.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
+                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(msg.author.id), username=msg.author.name, display_name=msg.author.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
                 except Exception:
                     pass
             await ch.send(f"⌨️ {msg.author.mention} selesai dalam **{elapsed:.1f} detik** — **{wpm} WPM** • Akurasi: **{'100% (+20 EXP)' if exact else 'Ada typo'}**")
@@ -1583,7 +1583,7 @@ def register_allinone_commands(
             cleaned = re.sub(r"\s+", "", msg.content or "")
             if cleaned == "".join(seq):
                 try:
-                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(interaction.user.id), username=interaction.user.name, display_name=interaction.user.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
+                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(msg.author.id), username=msg.author.name, display_name=msg.author.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
                 except Exception:
                     pass
                 await ch.send(f"🧠 Ingatan tajam! {msg.author.mention} menjawab benar: {seq_str} (**+20 EXP**).")
