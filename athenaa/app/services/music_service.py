@@ -101,42 +101,134 @@ HASHTAG_SPAM_RE = re.compile(r"(#\w+.*#\w+|#(viral|trending|fyp|shorts|tiktok|jj
 
 OFFICIAL_LYRIC_VIDEO_RE = re.compile(r"\bofficial\s+lyrics?\s*(?:video)?\b", re.IGNORECASE)
 
-AUDIO_ALTERING_VARIANT_RE = re.compile(
-    r"\b("
-    r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|fast\s*version|1\.25x|1\.5x|2x\s*speed|"
-    r"slowed(?:\s*down)?|slow\s*down|reverb|nightcore|daycore|chipmunk|pitched(?:\s*(?:up|down))?|"
-    r"super[\s\-]*bass|full[\s\-]*bass|extra[\s\-]*bass|sub[\s\-]*bass|mega[\s\-]*bass|"
-    r"bass[\s\-]*boost(?:ed)?|bassboost|horeg|glerr|jedag[\s\-]*jedug|jedug|jj|"
-    r"remix|remixed|dj|koplo|dangdut|funkot|fvnky|breakbeat|phonk|hardstyle|club\s*mix|"
-    r"8d(?:\s*audio)?|mashup|bootleg|karaoke|instrumental|off\s*vocal|no\s*vocal|"
-    r"tiktok|tik\s*tok|shorts|audio\s*edit|edit\s*audio|velocity|amv|gmv|fancam|dance\s*practice|"
-    r"teaser|snippet|ringtone|lofi\s*version|lo-fi\s*version|piano\s*version|music\s*box|city\s*pop"
-    r")\b",
-    re.IGNORECASE,
-)
-
-DESC_ALTERING_VARIANT_RE = re.compile(
-    r"\b("
-    r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|slowed|reverb|nightcore|daycore|"
-    r"super[\s\-]*bass|full[\s\-]*bass|bass[\s\-]*boost(?:ed)?|bassboost|horeg|jedag[\s\-]*jedug|"
-    r"remix|remixed|karaoke|instrumental|8d\s*audio|city\s*pop|tiktok\s*version|versi\s*tiktok"
-    r")\b",
-    re.IGNORECASE,
-)
-
-
 MV_REQUEST_RE = re.compile(
     r"\b(?:official\s*(?:music\s*)?video|music\s*video|video\s*klip|video\s*clip|mv)\b",
     re.IGNORECASE,
 )
 
-NON_LYRIC_VARIANT_RE = re.compile(
+# Filter varian audio berbasis kategori: diblokir otomatis di Search normal & Autoplay,
+# tetapi otomatis diizinkan + diprioritaskan jika user secara eksplisit menyebut keyword kategori tersebut.
+VARIANT_CATEGORY_RULES: Dict[str, Tuple[re.Pattern, re.Pattern]] = {
+    "vocal_only": (
+        re.compile(
+            r"\b("
+            r"a[\s\-]*capp?ella|acapp?ella|vocals?\s*only|only\s*vocals?|isolated\s*vocals?|"
+            r"voice\s*only|raw\s*vocals?|tanpa\s*musik|tanpa\s*instrumen\w*|suara\s*saja"
+            r")\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b("
+            r"a[\s\-]*capp?ella|acapp?ella|vocals?\s*only|only\s*vocals?|isolated\s*vocals?|"
+            r"voice\s*only|raw\s*vocals?|tanpa\s*musik|tanpa\s*instrumen\w*|suara\s*saja"
+            r")\b",
+            re.IGNORECASE,
+        ),
+    ),
+    "instrumental": (
+        re.compile(
+            r"\b("
+            r"instrumental|instruments?\s*only|only\s*instruments?|karaoke|off\s*vocal|no\s*vocals?|"
+            r"minus\s*(?:one|1)|backing\s*track|beat\s*only|music\s*only|tanpa\s*vokal|tanpa\s*suara|"
+            r"piano\s*(?:version|cover|solo)|guitar\s*(?:version|cover|solo)|violin\s*(?:version|cover)|"
+            r"orchestral?\s*version|music\s*box|8[\s\-]*bit|bgm\s*version"
+            r")\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b("
+            r"instrumental|instruments?\s*only|only\s*instruments?|karaoke|off\s*vocal|no\s*vocals?|"
+            r"minus\s*(?:one|1)|backing\s*track|beat\s*only|music\s*only|tanpa\s*vokal|tanpa\s*suara|"
+            r"piano\s*(?:version|cover|solo)|guitar\s*(?:version|cover|solo)|violin\s*(?:version|cover)|"
+            r"orchestral?\s*version|music\s*box|8[\s\-]*bit"
+            r")\b",
+            re.IGNORECASE,
+        ),
+    ),
+    "live": (
+        re.compile(
+            r"(?:"
+            r"[\(\[\{][^)\]\}]*\b(?:live|concert|konser|tour|unplugged|session|fancam|encore)\b[^)\]\}]*[\)\]\}]|"
+            r"[-–—|/:]\s*live\s*$|"
+            r"\b(?:"
+            r"live\s+(?:at|from|in|on|performance|session|version|ver\.?|concert|tour|recording|audio|video|studio|acoustic|unplugged|band|stage|show|festival|medley|cover|set|mix|full)|"
+            r"in\s+concert|live\s+concert|full\s+konser|world\s+tour|swt\s+live|live\s+album|"
+            r"vevo\s*(?:live|presents|dscvr|lift)|bbc\s*radio|live\s*lounge|tiny\s*desk|"
+            r"the\s*first\s*take|colors\s*show|wish\s*bus|mtv\s*unplugged|npr\s*music|"
+            r"stage\s*mix|fancam|dance\s*practice|choreography|rehearsal|unplugged"
+            r")\b"
+            r")",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b("
+            r"live|concert|konser|tour|unplugged|session|tiny\s*desk|first\s*take|"
+            r"vevo\s*live|bbc\s*radio|live\s*lounge|colors\s*show|wish\s*bus|fancam|dance\s*practice"
+            r")\b",
+            re.IGNORECASE,
+        ),
+    ),
+    "speed_pitch": (
+        re.compile(
+            r"\b("
+            r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|fast\s*version|1\.25x|1\.5x|2x\s*speed|"
+            r"slowed(?:\s*down)?|slow\s*down|reverb|nightcore|daycore|chipmunk|pitched(?:\s*(?:up|down))?"
+            r")\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b("
+            r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|fast\s*version|"
+            r"slowed(?:\s*down)?|slow\s*down|reverb|nightcore|daycore|chipmunk|pitched"
+            r")\b",
+            re.IGNORECASE,
+        ),
+    ),
+    "remix_bass_edit": (
+        re.compile(
+            r"\b("
+            r"super[\s\-]*bass|full[\s\-]*bass|extra[\s\-]*bass|sub[\s\-]*bass|mega[\s\-]*bass|"
+            r"bass[\s\-]*boost(?:ed)?|bassboost|horeg|glerr|jedag[\s\-]*jedug|jedug|jj|"
+            r"remix|remixed|dj|koplo|dangdut|funkot|fvnky|breakbeat|phonk|hardstyle|club\s*mix|"
+            r"8d(?:\s*audio)?|mashup|bootleg|tiktok|tik\s*tok|shorts|audio\s*edit|edit\s*audio|"
+            r"velocity|amv|gmv|teaser|snippet|ringtone|lofi\s*version|lo-fi\s*version|city\s*pop"
+            r")\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b("
+            r"super[\s\-]*bass|full[\s\-]*bass|bass[\s\-]*boost(?:ed)?|bassboost|horeg|jedag[\s\-]*jedug|jj|"
+            r"remix|remixed|dj|koplo|dangdut|funkot|fvnky|breakbeat|phonk|hardstyle|club\s*mix|"
+            r"8d|mashup|bootleg|tiktok|tik\s*tok|lofi|lo-fi|city\s*pop"
+            r")\b",
+            re.IGNORECASE,
+        ),
+    ),
+    "acoustic_cover": (
+        re.compile(
+            r"\b(acoustic|akustik|stripped(?:\s*(?:version|session))?|demo\s*version|cover)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(acoustic|akustik|stripped|demo|cover)\b",
+            re.IGNORECASE,
+        ),
+    ),
+}
+
+AUDIO_ALTERING_VARIANT_RE = re.compile(
+    "|".join(f"(?:{cand_re.pattern})" for cand_re, _ in VARIANT_CATEGORY_RULES.values()),
+    re.IGNORECASE,
+)
+
+DESC_ALTERING_VARIANT_RE = re.compile(
     r"\b("
-    r"remix|remixed|slowed|slow\s*down|reverb|sped[\s\-]*up|speed[\s\-]*up|speedup|spedup|nightcore|daycore|"
-    r"dj|bass[\s\-]*boost(?:ed)?|bassboost|super[\s\-]*bass|full[\s\-]*bass|jedag[\s\-]*jedug|jj|"
-    r"tiktok|tik\s*tok|koplo|dangdut|funkot|fvnky|breakbeat|"
-    r"acoustic|akustik|cover|karaoke|instrumental|8d|mashup|bootleg|live|unplugged|"
-    r"piano\s*version|lofi|lo-fi|phonk|hardstyle|viral\s*tiktok|style\s*thai|city\s*pop"
+    r"a[\s\-]*capp?ella|acapp?ella|vocals?\s*only|isolated\s*vocals?|instruments?\s*only|"
+    r"instrumental|karaoke|off\s*vocal|minus\s*(?:one|1)|"
+    r"live\s+(?:from|at|in|on|performance|session|version|concert|tour)|swt\s+live|unplugged|"
+    r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|slowed|reverb|nightcore|daycore|"
+    r"super[\s\-]*bass|full[\s\-]*bass|bass[\s\-]*boost(?:ed)?|bassboost|horeg|jedag[\s\-]*jedug|"
+    r"remix|remixed|8d\s*audio|city\s*pop|tiktok\s*version|versi\s*tiktok"
     r")\b",
     re.IGNORECASE,
 )
@@ -158,21 +250,69 @@ KNOWN_OFFICIAL_LABEL_CHANNELS = {
 }
 
 
-def _is_unwanted_variant_or_spam(title: str, artist: str = "") -> bool:
-    """Mendeteksi varian audio yang diubah (DJ/Remix/Slowed/Speedup/Superbass/Cover) atau spam hashtag.
-    Video lirik bersih (clean lyrics) TIDAK diblokir total agar bisa menjadi fallback #2 jika versi resmi tidak ada."""
+def _detect_requested_variant_categories(query: str) -> Set[str]:
+    q = (query or "").strip()
+    if not q:
+        return set()
+    return {
+        cat
+        for cat, (_cand_re, req_re) in VARIANT_CATEGORY_RULES.items()
+        if req_re.search(q)
+    }
+
+
+def _detect_candidate_variant_categories(
+    raw_title: str,
+    raw_channel: str = "",
+    desc_text: str = "",
+) -> Set[str]:
+    t_str = raw_title or ""
+    c_str = raw_channel or ""
+    d_str = desc_text or ""
+    combined_tc = f"{t_str} {c_str}"
+    cats: Set[str] = set()
+    for cat, (cand_re, _req_re) in VARIANT_CATEGORY_RULES.items():
+        if cat == "live":
+            # Hindari false positive dari nama channel; cek judul + deskripsi eksplisit live
+            if cand_re.search(t_str) or re.search(
+                r"\b(?:live\s+(?:from|at|in|on|performance|session|concert|tour)|swt\s+live|mtv\s+unplugged|tiny\s+desk)\b",
+                d_str,
+                re.IGNORECASE,
+            ):
+                cats.add(cat)
+        elif cand_re.search(combined_tc):
+            cats.add(cat)
+    if d_str and DESC_ALTERING_VARIANT_RE.search(d_str):
+        for cat, (cand_re, _req_re) in VARIANT_CATEGORY_RULES.items():
+            if cat != "live" and cand_re.search(d_str):
+                cats.add(cat)
+    return cats
+
+
+def _has_unrequested_audio_variant(
+    raw_title: str,
+    raw_channel: str = "",
+    desc_text: str = "",
+    query: str = "",
+) -> bool:
+    requested = _detect_requested_variant_categories(query)
+    found = _detect_candidate_variant_categories(raw_title, raw_channel, desc_text)
+    return bool(found - requested)
+
+
+def _is_unwanted_variant_or_spam(title: str, artist: str = "", query: str = "") -> bool:
+    """Mendeteksi varian audio non-studio (live/vocal-only/instrumental/speedup/slowed/superbass/remix)
+    yang TIDAK diminta user, atau spam hashtag. Video lirik bersih tetap diizinkan sebagai fallback #2."""
     t_str = title or ""
     a_str = artist or ""
     art_low = a_str.strip().lower()
-    if art_low in ("release", "various artists") or art_low.startswith("dj "):
+    if art_low in ("release", "various artists"):
+        return True
+    if art_low.startswith("dj ") and "remix_bass_edit" not in _detect_requested_variant_categories(query):
         return True
     if HASHTAG_SPAM_RE.search(t_str):
         return True
-    combined = f"{t_str} {a_str}"
-    if AUDIO_ALTERING_VARIANT_RE.search(combined) or NON_LYRIC_VARIANT_RE.search(combined):
-        return True
-    return False
-
+    return _has_unrequested_audio_variant(t_str, a_str, query=query)
 AVOID_MV_KEYWORDS_RE = re.compile(
     r"\b("
     r"official\s*music\s*video|music\s*video|video\s*klip|video\s*clip|"
@@ -818,8 +958,6 @@ ALBUM_OR_NON_MUSIC_RE = re.compile(
     r"lagu\s*viral\s*tiktok|lagu\s*santai|lagu\s*trending\s*\d{4}|musik\s*indonesia\s*terbaik|"
     r"lagu\s*pop\s*terbaru|lagu\s*terpopuler|top\s*hits\s*indonesia|trending\s*top\s*hits|"
     r"sisi\s*aura\s*tenang|anhy\s*asrianhy|"
-    r"karaoke|instrumental\s*only|8d\s*audio|"
-    r"live\s*full|full\s*konser|live\s*concert|"
     r"reaction|reaksi|reacts|review|ulasan|unboxing|tutorial|cara\s+membuat|chord|kunci\s+gitar|"
     r"podcast|interview|wawancara|talkshow|obrolan|ceramah|kajian|khutbah|dakwah|berita|news|"
     r"vlog|daily\s+vlog|prank|challenge|experiment|eksperimen|gaming|gameplay|walkthrough|let'?s\s+play|"
@@ -933,7 +1071,7 @@ def _search_youtube_with_views(
     scored_results: List[Tuple[int, TrackCandidate]] = []
     seen_base_titles: Set[str] = set()
     best_by_base_key: Dict[str, Tuple[int, TrackCandidate]] = {}
-    query_wants_altered = bool(AUDIO_ALTERING_VARIANT_RE.search(core_user_query))
+    requested_variant_cats = _detect_requested_variant_categories(norm_query)
     fallback_altered_by_key: Dict[str, Tuple[int, TrackCandidate]] = {}
 
     try:
@@ -1050,15 +1188,17 @@ def _search_youtube_with_views(
                 is_official_audio_tag = "official audio" in raw_low
                 is_official_lyric_tag = bool(OFFICIAL_LYRIC_VIDEO_RE.search(raw_title))
                 is_lyric_any = is_official_lyric_tag or bool(re.search(r"\b(lyrics?|lirik)\b", raw_low)) or is_fan_lyric_channel
-                is_unrequested_altered = (not query_wants_altered) and (
-                    bool(AUDIO_ALTERING_VARIANT_RE.search(f"{raw_title} {raw_channel}"))
-                    or bool(DESC_ALTERING_VARIANT_RE.search(desc_text))
-                )
+                cand_variant_cats = _detect_candidate_variant_categories(raw_title, raw_channel, desc_text)
+                unrequested_cats = cand_variant_cats - requested_variant_cats
+                is_unrequested_altered = bool(unrequested_cats)
+                matches_requested_variant = bool(requested_variant_cats and (cand_variant_cats & requested_variant_cats))
 
                 # Bobot relevansi judul+artis (utama) + popularitas logaritmik + hierarki sumber resmi
                 view_log_bonus = int(math.log10(max(10, views)) * 450_000) if views > 0 else 0
                 popularity_score = view_log_bonus + max(0, (25 - item_idx) * 100_000)
                 popularity_score += int(fuzzy_sim * 30_000_000)
+                if matches_requested_variant:
+                    popularity_score += 14_000_000
 
                 if query_wants_mv:
                     if is_official_artist and is_mv:
@@ -1334,7 +1474,9 @@ def _fetch_live_radio_graph_for_track(
                 continue
 
             dur_sec = _parse_duration_str(dur_str)
-            if dur_sec <= 0 or _is_album_or_compilation(raw_t, dur_sec, raw_ch):
+            if dur_sec < 105 or _is_album_or_compilation(raw_t, dur_sec, raw_ch):
+                continue
+            if _has_unrequested_audio_variant(raw_t, raw_ch, query=""):
                 continue
 
             clean_t, clean_a = _clean_youtube_title_and_artist(raw_t, raw_ch)
@@ -1400,13 +1542,15 @@ def _fetch_live_radio_graph_for_track(
             is_verified_music = bool(
                 is_artist_badge
                 or "- topic" in raw_ch.lower()
-                or re.search(r"\b(official\s*audio|official\s*lyric|remix\s*slowed|slowed\s*reverb)\b", raw_t, re.IGNORECASE)
+                or re.search(r"\b(official\s*audio|official\s*lyric)\b", raw_t, re.IGNORECASE)
             )
             if not is_verified_music:
                 continue
 
             dur_sec = _parse_duration_str(dur_str)
-            if dur_sec <= 0 or _is_album_or_compilation(raw_t, dur_sec, raw_ch):
+            if dur_sec < 105 or _is_album_or_compilation(raw_t, dur_sec, raw_ch):
+                continue
+            if _has_unrequested_audio_variant(raw_t, raw_ch, query=""):
                 continue
 
             views = _parse_view_count(view_str)
@@ -1599,7 +1743,9 @@ def recommend_autoplay_tracks(
 
     valid_scored_pool: List[Tuple[int, TrackCandidate]] = []
     for score_val, cand in candidate_map.values():
-        if _is_album_or_compilation(cand.title, cand.duration_sec, cand.artist):
+        if cand.duration_sec < 105 or _is_album_or_compilation(cand.title, cand.duration_sec, cand.artist):
+            continue
+        if _has_unrequested_audio_variant(cand.title, cand.artist, query=""):
             continue
         bt_cand = normalize_title_only(cand.title)
         if not bt_cand or bt_cand in seen_base_titles:
@@ -1816,7 +1962,8 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
             return [direct_cand]
 
     query_wants_mv = bool(MV_REQUEST_RE.search(cleaned))
-    has_special_version = bool(AUDIO_ALTERING_VARIANT_RE.search(cleaned) or NON_LYRIC_VARIANT_RE.search(cleaned))
+    requested_variant_cats = _detect_requested_variant_categories(cleaned)
+    has_special_version = bool(requested_variant_cats)
     requested_variant_tokens = [m.lower() for m in SPECIAL_VERSION_KEYWORDS_RE.findall(cleaned)] if has_special_version else []
     typo_variants = _generate_typo_tolerant_queries(cleaned)
 
@@ -1826,7 +1973,8 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
             search_queries.append(variant)
         elif has_special_version:
             search_queries.append(variant)
-            search_queries.append(f"{variant} audio")
+            if "live" not in requested_variant_cats:
+                search_queries.append(f"{variant} audio")
         else:
             # Cari query persis (untuk Official Video/Topic/Audio) DAN versi "official audio"
             search_queries.append(variant)
@@ -1850,9 +1998,8 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
         for rank_idx, item in enumerate(yt_results):
             if _is_album_or_compilation(item.title, item.duration_sec, item.artist):
                 continue
-            if not has_special_version:
-                if _is_unwanted_variant_or_spam(item.title, item.artist):
-                    continue
+            if _is_unwanted_variant_or_spam(item.title, item.artist, query=cleaned):
+                continue
 
             norm_t = normalize_title_only(item.title)
             norm_a = normalize_artist_only(item.artist)

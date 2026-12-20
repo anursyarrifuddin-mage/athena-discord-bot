@@ -20,6 +20,7 @@ from app.services.music_service import (
     _SEARCH_RESULT_CACHE,
     _TRACK_META_REGISTRY,
     _to_safe_ytdlp_target,
+    recommend_autoplay_tracks,
     search_songs_with_singer,
 )
 
@@ -387,6 +388,182 @@ class TestMusicAccuracyAndLongAudio(unittest.TestCase):
             res_fb = search_songs_with_singer("senja biru indie band", limit=5)
         self.assertTrue(res_fb)
         self.assertIn("indielyr002", res_fb[0].source_url, f"Fallback #2 clean lyrics harus menang atas Sped Up, dapat: {res_fb[0]}")
+
+
+    def test_9_vocal_only_and_instrumental_blocked_unless_requested(self) -> None:
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_ariana = _fake_yt_search_html([
+            {
+                "id": "intoacapp01",
+                "title": "Ariana Grande - Into You (A Cappella)",
+                "channel": "Ariana Grande",
+                "dur": "4:03",
+                "views": "90.000.000 x ditonton",
+                "official_badge": True,
+            },
+            {
+                "id": "intoinstr02",
+                "title": "Ariana Grande - Into You (Instrumental Only)",
+                "channel": "Ariana Grande - Topic",
+                "dur": "4:04",
+                "views": "50.000.000 x ditonton",
+            },
+            {
+                "id": "intooffvid3",
+                "title": "Ariana Grande - Into You (Official Video)",
+                "channel": "Ariana Grande",
+                "dur": "4:15",
+                "views": "1,2 M x ditonton",
+                "official_badge": True,
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_ariana)):
+            res_norm = search_songs_with_singer("ariana grande into you", limit=5)
+            self.assertTrue(res_norm)
+            self.assertIn("intooffvid3", res_norm[0].source_url, f"Normal query wajib blok A Cappella/Instrumental, dapat: {res_norm[0]}")
+
+            res_mv = search_songs_with_singer("into you ariana grande MV", limit=5)
+            self.assertTrue(res_mv)
+            self.assertIn("intooffvid3", res_mv[0].source_url, f"MV query wajib blok A Cappella/Instrumental, dapat: {res_mv[0]}")
+
+            # Eksplisit minta vocal only / acapella -> diizinkan & menang
+            res_voc = search_songs_with_singer("ariana grande into you vocal only", limit=5)
+            self.assertTrue(res_voc)
+            self.assertIn("intoacapp01", res_voc[0].source_url, f"Request eksplisit vocal only harus jalan, dapat: {res_voc[0]}")
+
+            # Eksplisit minta instrumental -> diizinkan & menang
+            res_ins = search_songs_with_singer("ariana grande into you instrumental", limit=5)
+            self.assertTrue(res_ins)
+            self.assertIn("intoinstr02", res_ins[0].source_url, f"Request eksplisit instrumental harus jalan, dapat: {res_ins[0]}")
+
+    def test_10_live_versions_blocked_in_autoplay_and_search_unless_requested(self) -> None:
+        # 1. Pencarian normal: "be alright ariana grande" wajib pilih studio, bukan "(live)"
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_be_alright = _fake_yt_search_html([
+            {
+                "id": "LbII8A1TLHE",
+                "title": "be alright (live)",
+                "channel": "Ariana Grande - Topic",
+                "dur": "2:55",
+                "views": "25.000.000 x ditonton",
+            },
+            {
+                "id": "bealright02",
+                "title": "Be Alright",
+                "channel": "Ariana Grande - Topic",
+                "dur": "2:59",
+                "views": "20.000.000 x ditonton",
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_be_alright)):
+            res_studio = search_songs_with_singer("be alright ariana grande", limit=5)
+            self.assertTrue(res_studio)
+            self.assertIn("bealright02", res_studio[0].source_url, f"Normal query tidak boleh pilih versi (live), dapat: {res_studio[0]}")
+
+            # Eksplisit minta live -> diizinkan & menang
+            res_live = search_songs_with_singer("be alright ariana grande live", limit=5)
+            self.assertTrue(res_live)
+            self.assertIn("LbII8A1TLHE", res_live[0].source_url, f"Request eksplisit live harus jalan, dapat: {res_live[0]}")
+
+        # 2. Judul lagu normal yang memuat kata "Live" ("Live While We're Young") tidak boleh terkena false positive
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_1d = _fake_yt_search_html([
+            {
+                "id": "lwwy0000001",
+                "title": "One Direction - Live While We're Young",
+                "channel": "One Direction",
+                "dur": "3:18",
+                "views": "850.000.000 x ditonton",
+                "official_badge": True,
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_1d)):
+            res_1d = search_songs_with_singer("live while we're young one direction", limit=3)
+            self.assertTrue(res_1d)
+            self.assertIn("lwwy0000001", res_1d[0].source_url)
+
+        # 3. Autoplay Radio Mix: wajib blokir (live), (A Cappella), (Instrumental), (Sped Up)
+        mix_payload = {
+            "contents": {
+                "twoColumnWatchNextResults": {
+                    "playlist": {
+                        "playlist": {
+                            "contents": [
+                                {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "LbII8A1TLHE",
+                                        "title": {"simpleText": "be alright (live)"},
+                                        "shortBylineText": {"runs": [{"text": "Ariana Grande - Topic"}]},
+                                        "lengthText": {"simpleText": "2:55"},
+                                    }
+                                },
+                                {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "intoacapp01",
+                                        "title": {"simpleText": "Into You (A Cappella)"},
+                                        "shortBylineText": {"runs": [{"text": "Ariana Grande"}]},
+                                        "lengthText": {"simpleText": "4:03"},
+                                    }
+                                },
+                                {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "ringsinst03",
+                                        "title": {"simpleText": "7 rings (Instrumental)"},
+                                        "shortBylineText": {"runs": [{"text": "Ariana Grande - Topic"}]},
+                                        "lengthText": {"simpleText": "2:58"},
+                                    }
+                                },
+                                {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "nextsped004",
+                                        "title": {"simpleText": "thank u, next (Sped Up)"},
+                                        "shortBylineText": {"runs": [{"text": "SpeedUp Vibes"}]},
+                                        "lengthText": {"simpleText": "2:35"},
+                                    }
+                                },
+                                {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "posstudio05",
+                                        "title": {"simpleText": "positions"},
+                                        "shortBylineText": {"runs": [{"text": "Ariana Grande - Topic"}]},
+                                        "lengthText": {"simpleText": "2:52"},
+                                    }
+                                },
+                                {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "dangwom0006",
+                                        "title": {"simpleText": "Dangerous Woman"},
+                                        "shortBylineText": {"runs": [{"text": "Ariana Grande - Topic"}]},
+                                        "lengthText": {"simpleText": "3:55"},
+                                    }
+                                },
+                                {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "godwom00007",
+                                        "title": {"simpleText": "God is a woman"},
+                                        "shortBylineText": {"runs": [{"text": "Ariana Grande - Topic"}]},
+                                        "lengthText": {"simpleText": "3:17"},
+                                    }
+                                },
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+        mix_html = f"<html><script>var ytInitialData = {json.dumps(mix_payload)};</script></html>".encode("utf-8")
+        with patch("app.services.music_service._resolve_seed_video_id", return_value="seedvid0001"), patch(
+            "urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, mix_html)
+        ):
+            auto_picks = recommend_autoplay_tracks("Into You", "Ariana Grande", limit=5)
+
+        picked_urls = [c.source_url for c in auto_picks]
+        self.assertTrue(picked_urls, "Autoplay tetap harus menghasilkan lagu studio bersih")
+        for bad_id in ("LbII8A1TLHE", "intoacapp01", "ringsinst03", "nextsped004"):
+            self.assertFalse(
+                any(bad_id in u for u in picked_urls),
+                f"Autoplay tidak boleh memilih varian live/acapella/instrumental/spedup ({bad_id}): {picked_urls}",
+            )
 
 if __name__ == "__main__":
     unittest.main()
