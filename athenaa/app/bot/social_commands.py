@@ -480,11 +480,11 @@ def register_social_and_emote_commands(
         try:
             with db_manager.transaction() as conn:
                 row = conn.execute(
-                    "SELECT level, exp FROM level_profiles WHERE guild_id = ? AND user_id = ?",
+                    "SELECT level, current_exp FROM level_profiles WHERE guild_id = ? AND user_id = ?",
                     (gid, uid),
                 ).fetchone()
                 if row:
-                    lvl, xp = int(row["level"] or 1), int(row["exp"] or 0)
+                    lvl, xp = int(row["level"] or 1), int(row["current_exp"] or 0)
             rep_cnt = db_manager.get_user_reputation(gid, uid)
             summary = db_manager.get_social_interaction_summary(gid, uid)
         except Exception:

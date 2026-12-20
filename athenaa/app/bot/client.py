@@ -1363,7 +1363,7 @@ def build_discord_bot(
                         is_local_file = False
 
                     if is_local_file:
-                        before_opts = "-thread_queue_size 1024 -probesize 64k -analyzeduration 500000 -nostdin"
+                        before_opts = "-thread_queue_size 2048 -probesize 256k -analyzeduration 1000000 -nostdin"
                         if seek_seconds > 0 and track.source_type != "radio":
                             before_opts = f"-ss {int(seek_seconds)} {before_opts}"
                     else:
@@ -1399,7 +1399,7 @@ def build_discord_bot(
                         af_parts.append(filter_map[active_filter])
                     af_parts.append("aresample=async=1:min_hard_comp=0.100000:first_pts=0")
                     filter_chain = ",".join(af_parts)
-                    buf_sz = "512k" if is_local_file else "1024k"
+                    buf_sz = "1024k"
                     options = (
                         f'-vn -compression_level 2 -frame_duration 20 -vbr on '
                         f'-application audio -threads 1 -bufsize {buf_sz} -filter:a "{filter_chain}"'
@@ -2211,12 +2211,12 @@ def build_discord_bot(
                         await message.reply(f"RAM udah ku bersihin bos~ Dari `{r_clean['before_mb']} MB` jadi `{r_clean['after_mb']} MB`.")
                         continue
                     if intent_type == "cmd_level":
-                        prof = leveling_service.get_or_create_profile(guild_id, user_id, message.author.name, message.author.display_name)
-                        await message.reply(f"Profil kamu sekarang **Level {prof.level}** dengan **{prof.current_exp} EXP** yaa~ 🏆")
+                        prof = leveling_service.get_profile(guild_id, user_id, message.author.name, message.author.display_name)
+                        await message.reply(f"Profil kamu sekarang **Level {prof['level']}** dengan **{prof['current_exp']}/{prof['max_exp']} EXP** yaa~ 🏆")
                         continue
                     if intent_type == "cmd_leaderboard":
                         top_list = leveling_service.get_leaderboard(guild_id, limit=5)
-                        lb_txt = ", ".join(f"#{i} {p.display_name} (Lv.{p.level})" for i, p in enumerate(top_list, 1)) or "Belum ada data"
+                        lb_txt = ", ".join(f"#{i} {p['display_name']} (Lv.{p['level']})" for i, p in enumerate(top_list, 1)) or "Belum ada data"
                         await message.reply(f"Top 5 Leaderboard server ini: {lb_txt} 🏆")
                         continue
                     if intent_type == "cmd_afk":

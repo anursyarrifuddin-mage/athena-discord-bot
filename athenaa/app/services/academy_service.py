@@ -688,6 +688,8 @@ class AcademyService:
                     raw = resp.read().decode("utf-8", errors="replace")
                 if "BEGIN:VCALENDAR" in raw:
                     return raw, "Waskita / Moodle iCal (.ics)"
+            except ValueError:
+                raise
             except Exception:
                 pass
 
@@ -696,6 +698,8 @@ class AcademyService:
             if not ok:
                 raise ValueError(f"MOODLE_BASE_URL ditolak oleh filter keamanan SSRF: {reason}")
             try:
+                from app.security.validators import build_safe_url_opener
+                safe_opener = build_safe_url_opener()
                 token_url = f"{target_base}/login/token.php"
                 form = urllib.parse.urlencode(
                     {
@@ -713,7 +717,7 @@ class AcademyService:
                     },
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=12) as resp:
+                with safe_opener.open(req, timeout=12) as resp:
                     tok_data = json.loads(resp.read().decode("utf-8", errors="replace"))
                 wstoken = str(tok_data.get("token") or "").strip()
                 if wstoken:
@@ -727,7 +731,11 @@ class AcademyService:
                             }
                         )
                     )
-                    with urllib.request.urlopen(ws_url, timeout=12) as ws_resp:
+                    ws_req = urllib.request.Request(
+                        ws_url,
+                        headers={"User-Agent": "AthenaaAcademicSync/1.0"},
+                    )
+                    with safe_opener.open(ws_req, timeout=12) as ws_resp:
                         cal_data = json.loads(ws_resp.read().decode("utf-8", errors="replace"))
                     events = cal_data.get("events") or []
                     if isinstance(events, list) and events:
@@ -774,6 +782,8 @@ class AcademyService:
                             )
                         lines.append("END:VCALENDAR")
                         return "\r\n".join(lines), f"Waskita / Moodle Login ({target_user})"
+            except ValueError:
+                raise
             except Exception:
                 pass
 

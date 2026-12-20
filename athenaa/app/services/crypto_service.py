@@ -1014,6 +1014,8 @@ def _parse_polyalphabetic_tables(
     raw_parts = [p for p in re.split(r"[\r\n,]+", key_text.strip()) if p.strip()]
     if not raw_parts:
         raise ValueError("Masukkan minimal 1 baris tabel atau kata kunci Polyalphabetic")
+    if len(raw_parts) > 16:
+        raise ValueError("Jumlah tabel Polyalphabetic melebihi batas maksimal (16 tabel)")
 
     tables: List[List[int]] = []
     for row_idx, part in enumerate(raw_parts):
@@ -1397,6 +1399,8 @@ def _parse_permutation_key(key: str) -> List[int]:
         num_cols = len(perm)
         if num_cols < 2:
             raise ValueError("Transposisi membutuhkan minimal 2 kolom")
+        if num_cols > 64:
+            raise ValueError("Transposisi melebihi batas maksimal 64 kolom/blok")
         if set(perm) != set(range(1, num_cols + 1)):
             raise ValueError(f"Permutasi kolom wajib memuat angka 1..{num_cols} tepat satu kali")
         return perm
@@ -1408,6 +1412,8 @@ def _parse_permutation_key(key: str) -> List[int]:
     phrase = stripped
     if len(phrase) < 2:
         raise ValueError("Kata kunci transposisi minimal membutuhkan 2 karakter")
+    if len(phrase) > 64:
+        raise ValueError("Kata kunci transposisi melebihi batas maksimal 64 karakter/blok")
     norm_phrase = phrase.upper()
     ranked = sorted([(ch, idx) for idx, ch in enumerate(norm_phrase)], key=lambda item: (item[0], item[1]))
     perm = [0] * len(norm_phrase)
@@ -1582,8 +1588,10 @@ def columnar_transposition_decrypt(text: str, key: str, options: Optional[Dict[s
 
 
 def _rail_pattern(length: int, rails: int, offset: int = 0) -> List[List[int]]:
+    if rails < 2 or rails > 128:
+        raise ValueError("Rail Fence membutuhkan jumlah rel antara 2 hingga 128")
     period = 2 * (rails - 1)
-    start_offset = max(0, int(offset)) % period
+    start_offset = max(0, min(int(offset), 1024)) % period
     pattern: List[List[int]] = [[] for _ in range(rails)]
     for idx in range(length):
         step = (start_offset + idx) % period
@@ -1593,8 +1601,8 @@ def _rail_pattern(length: int, rails: int, offset: int = 0) -> List[List[int]]:
 
 
 def rail_fence_encrypt(text: str, rails: int, offset: int = 0) -> str:
-    if rails < 2:
-        raise ValueError("Rail Fence membutuhkan minimal 2 rel")
+    if rails < 2 or rails > 128:
+        raise ValueError("Rail Fence membutuhkan jumlah rel antara 2 hingga 128")
     if len(text) <= 1 or (rails >= len(text) and int(offset or 0) == 0):
         return text
     pattern = _rail_pattern(len(text), rails, offset)
@@ -1602,8 +1610,8 @@ def rail_fence_encrypt(text: str, rails: int, offset: int = 0) -> str:
 
 
 def rail_fence_decrypt(text: str, rails: int, offset: int = 0) -> str:
-    if rails < 2:
-        raise ValueError("Rail Fence membutuhkan minimal 2 rel")
+    if rails < 2 or rails > 128:
+        raise ValueError("Rail Fence membutuhkan jumlah rel antara 2 hingga 128")
     length = len(text)
     if length <= 1 or (rails >= length and int(offset or 0) == 0):
         return text
@@ -1810,6 +1818,10 @@ def rsa_oaep_encrypt(plaintext: bytes, key_pem: str, options: Optional[Dict[str,
             public_key = priv.public_key()
         else:
             public_key = serialization.load_pem_public_key(pem_clean.encode("utf-8"))
+        if not isinstance(public_key, rsa.RSAPublicKey):
+            raise ValueError("Kunci PEM harus berupa kunci RSA yang valid")
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError("Format Public Key PEM RSA-2048 tidak valid") from exc
     ciphertext = public_key.encrypt(
@@ -1831,6 +1843,8 @@ def rsa_oaep_decrypt(ciphertext_str: str, private_key_pem: str, options: Optiona
     data = _decode_binary_input(ciphertext_str, out_enc, "RSA-OAEP")
     try:
         private_key = serialization.load_pem_private_key(pem_clean.encode("utf-8"), password=None)
+        if not isinstance(private_key, rsa.RSAPrivateKey):
+            raise ValueError("Kunci PEM harus berupa Private Key RSA yang valid")
         return private_key.decrypt(
             data,
             padding.OAEP(

@@ -18,6 +18,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from app.services.music_cache import LRUCache
+
 LRC_LINE_RE = re.compile(r"^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$")
 USER_AGENT = "AthenaaDiscordBot/1.0 (https://bot.athenaa.my.id)"
 
@@ -92,7 +94,7 @@ class LyricsService:
     """Layanan pencarian lirik otomatis ke https://lrclib.net/api dengan cache & penanganan 429."""
 
     def __init__(self) -> None:
-        self._cache: Dict[str, LyricsResult] = {}
+        self._cache: LRUCache = LRUCache(max_size=500, ttl_seconds=3600)
         self._rate_limited_until: float = 0.0
 
     def _get_builtin_fallback(self, title: str, artist: str) -> Optional[LyricsResult]:

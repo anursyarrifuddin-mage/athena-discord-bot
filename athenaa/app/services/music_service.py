@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.config import settings
-from app.security.validators import validate_external_url
+from app.security.validators import build_safe_url_opener, validate_external_url
 
 logger = logging.getLogger("athenaa.music")
 
@@ -158,10 +158,11 @@ INTERCHANGEABLE_PREPOSITIONS = {"in", "on", "at", "to", "of", "for", "di", "ke"}
 
 
 def _strip_accents_and_punctuation(text: str) -> str:
-    """Menghapus tanda aksen/diakritik (mis. ADÉLA -> adela) dan tanda baca seperti apostrof."""
+    """Menghapus tanda aksen/diakritik (mis. ADÉLA -> adela, Đ -> d) dan tanda baca seperti apostrof."""
     if not text:
         return ""
-    norm = unicodedata.normalize("NFKD", text)
+    pre_folded = text.replace("đ", "d").replace("Đ", "D")
+    norm = unicodedata.normalize("NFKD", pre_folded)
     no_accent = "".join(c for c in norm if not unicodedata.combining(c))
     # Hapus apostrof agar "ain't" menjadi "aint" saat dibandingkan secara token
     no_apostrophe = re.sub(r"['’`´]", "", no_accent)
@@ -306,11 +307,11 @@ def _compute_fuzzy_song_match_score(
         score += 0.35
 
     if title_matched and artist_matched:
-        score += 0.28
+        score += 0.48
     elif title_matched:
-        score += 0.22
+        score += 0.18
     elif artist_matched and not title_matched:
-        score -= 0.15
+        score = max(0.0, score - 0.38)
 
     return score
 
@@ -351,8 +352,16 @@ def _clean_youtube_title_and_artist(raw_title: str, channel_name: str) -> Tuple[
             left = parts[0].strip().strip('"').strip("'")
             right = parts[1].strip().strip('"').strip("'")
             if left and right:
+                ch_low = cleaned_channel.lower()
+                left_low = left.lower()
+                right_low = right.lower()
+                ch_matches_right = bool(ch_low and len(ch_low) >= 3 and ch_low in right_low and ch_low not in left_low)
+                right_is_by_artist = bool(re.match(r"^(?:cover\s+)?by\s+", right, flags=re.IGNORECASE))
                 if YOUTUBE_TRAILING_TAG_RE.fullmatch(right):
                     song_out = left
+                elif ch_matches_right or right_is_by_artist:
+                    song_out = left
+                    artist_out = re.sub(r"^(?:cover\s+)?by\s+", "", right, flags=re.IGNORECASE).strip() or cleaned_channel
                 else:
                     artist_out = left
                     song_out = right
@@ -966,27 +975,26 @@ def _search_youtube_with_views(
                 is_official_audio_tag = "official audio" in raw_low
                 is_official_lyric_tag = bool(OFFICIAL_LYRIC_VIDEO_RE.search(raw_title))
 
-                # Bobot popularitas (views nyata sampai 300jt+ agar lagu paling viral menang telak)
-                view_log_bonus = int(math.log10(max(10, views)) * 1_200_000) if views > 0 else 0
-                popularity_score = min(views // 10, 35_000_000) + view_log_bonus + max(0, (25 - item_idx) * 120_000)
-                popularity_score += int(fuzzy_sim * 5_500_000)
+                # Bobot relevansi judul+artis (utama) + popularitas logaritmik + kualitas studio
+                view_log_bonus = int(math.log10(max(10, views)) * 450_000) if views > 0 else 0
+                popularity_score = view_log_bonus + max(0, (25 - item_idx) * 100_000)
+                popularity_score += int(fuzzy_sim * 30_000_000)
 
                 if is_topic_master:
-                    # Prioritas tertinggi: YouTube Music Art Track (- Topic / Provided to YouTube) — 100% audio studio tanpa intro MV
-                    popularity_score += 12_000_000
-                elif is_official_artist and (is_official_audio_tag or is_official_lyric_tag):
-                    # Official Audio / Official Lyric Video langsung dari channel resmi artis (mis. Multo 04:01 257M views)
-                    popularity_score += 11_000_000
-                elif is_official_audio_tag:
                     popularity_score += 4_500_000
+                elif is_official_artist and (is_official_audio_tag or is_official_lyric_tag):
+                    popularity_score += 4_000_000
+                elif is_official_audio_tag:
+                    popularity_score += 3_000_000
                 elif is_official_lyric_tag:
-                    popularity_score += 3_500_000
+                    popularity_score += 2_200_000
                 elif is_official_artist and not is_mv:
-                    popularity_score += 2_500_000
+                    popularity_score += 1_500_000
 
-                # Penalti berat untuk Official Music Video / MV / Live agar tidak terkena intro drama panjang (mis. 05:20 vs 04:01)
+                # Penalti moderat untuk MV: tetap kalah dari - Topic / Official Audio lagu & artis yang SAMA,
+                # namun tidak menggugurkan lagu yang diminta jika MV adalah satu-satunya rilis resmi
                 if is_mv:
-                    popularity_score -= 15_000_000
+                    popularity_score -= 3_000_000
 
                 cand_obj = TrackCandidate(
                     title=song_title,
@@ -1705,7 +1713,7 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
 
             norm_t = normalize_title_only(item.title)
             norm_a = normalize_artist_only(item.artist)
-            dedup_key = norm_t if (not has_special_version and norm_t) else f"{norm_t}::{norm_a}"
+            dedup_key = f"{norm_t}::{norm_a}" if (norm_t or norm_a) else item.source_url
             item.source_type = "spotify_matched"
             item.album = "Versi Khusus" if has_special_version else "Original"
 
@@ -1714,9 +1722,7 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
                 for v in (typo_variants or [cleaned])
             )
             rank_bonus = max(0.0, (25 - rank_idx) * 0.02)
-            # Gunakan skor popularitas/views + studio quality dari _search_youtube_with_views
             q_score = float(getattr(item, "quality_score", 0) or 0) / 10_000_000.0
-            v_bonus = min(float(getattr(item, "views", 0) or 0) / 50_000_000.0, 6.0)
             variant_bonus = 0.0
             if has_special_version and requested_variant_tokens:
                 cand_low = f"{item.title} {item.artist}".lower()
@@ -1726,7 +1732,7 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
                 if "topic" in (item.artist or "").lower() or "official" in (item.notice or "").lower():
                     variant_bonus += 0.25
 
-            total_score = best_sim + rank_bonus + q_score + v_bonus + variant_bonus
+            total_score = (best_sim * 6.0) + (q_score * 0.65) + rank_bonus + variant_bonus
             prev = best_by_clean_key.get(dedup_key)
             if prev is not None:
                 prev_score, prev_item = prev
@@ -2565,6 +2571,7 @@ def extract_with_ytdlp(query_or_url: str) -> Optional[TrackCandidate]:
         "youtube:skip=hls,translated_subs",
         "-f",
         DISCORD_OPTIMAL_YTDLP_FORMAT,
+        "--",
         target,
     ]
 
@@ -2763,16 +2770,23 @@ def _stream_range_chunks_to_handle(
                             total_size = int(c_len_hdr)
 
                     got_this_chunk = 0
+                    bytes_since_flush = 0
                     while True:
                         buf = resp.read(131072)
                         if not buf:
                             break
                         fp.write(buf)
-                        fp.flush()
                         got_this_chunk += len(buf)
+                        bytes_since_flush += len(buf)
                         offset += len(buf)
+                        if bytes_since_flush >= 1048576:
+                            fp.flush()
+                            bytes_since_flush = 0
+                            if inter_chunk_pause_s > 0:
+                                time.sleep(0.005)
                         if time.monotonic() > deadline:
                             raise TimeoutError("Direct chunked download exceeded deadline")
+                    fp.flush()
 
                     if status == 200:
                         return offset, total_size, True
@@ -2949,7 +2963,7 @@ def _start_progressive_direct_download(
                     deadline=tail_deadline,
                     stop_at_bytes=0,
                     chunk_retries=chunk_retries,
-                    inter_chunk_pause_s=0.015,
+                    inter_chunk_pause_s=0.05,
                 )
                 handle_ref.flush()
                 completed_ok = end_tot <= 0 or end_off >= end_tot
@@ -3061,11 +3075,18 @@ def _try_cache_youtube_audio_file(
 
             # Fast Path (v1.6): Progressive Disk Buffer untuk track > 20 menit, atau Full Chunked untuk lagu normal
             if direct_url:
+                ok_durl, _ = validate_external_url(direct_url, resolve_dns=True)
+                if not ok_durl:
+                    direct_url = None
+            if direct_url:
                 safe_ext = re.sub(r"[^a-z0-9]", "", (direct_ext or "").lower()) or "webm"
                 if safe_ext not in ("webm", "m4a", "opus", "ogg", "mp3", "mp4", "aac"):
                     safe_ext = "webm"
                 direct_dest = _LOCAL_AUDIO_CACHE_DIR / f"{video_id}.{safe_ext}"
-                use_progressive = int(duration_sec or 0) > LONG_TRACK_PROGRESSIVE_THRESHOLD_SEC
+                use_progressive = (
+                    int(duration_sec or 0) > LONG_TRACK_PROGRESSIVE_THRESHOLD_SEC
+                    and safe_ext in ("webm", "opus", "ogg", "mp3", "aac")
+                )
                 with lane_sem:
                     if use_progressive:
                         ok_direct = _start_progressive_direct_download(
@@ -3102,11 +3123,12 @@ def _try_cache_youtube_audio_file(
                 "15",
                 "--retries",
                 "3",
-                "youtube:skip=hls,translated_subs",
+                *_get_ytdlp_extra_args(extractor_profile),
                 "-f",
                 DISCORD_OPTIMAL_YTDLP_FORMAT,
                 "-o",
                 str(_LOCAL_AUDIO_CACHE_DIR / "%(id)s.%(ext)s"),
+                "--",
                 f"https://www.youtube.com/watch?v={video_id}",
             ]
             with lane_sem:
@@ -3168,6 +3190,7 @@ def extract_playable_stream_ytdlp(query_or_url: str) -> Optional[Dict[str, objec
             *_get_ytdlp_extra_args(profile),
             "-f",
             DISCORD_OPTIMAL_YTDLP_FORMAT,
+            "--",
             target,
         ]
 

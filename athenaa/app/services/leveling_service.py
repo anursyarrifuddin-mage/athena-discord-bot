@@ -346,6 +346,26 @@ class LevelingService:
             self._flush_exp_buffer()
             return leveled_up, level, current_exp, max_exp
 
+    def award_activity_exp(
+        self,
+        guild_id: str,
+        user_id: str,
+        username: str = "User",
+        display_name: Optional[str] = None,
+        activity_type: str = "minigame",
+        custom_exp: int = 15,
+        cooldown_seconds: int = 0,
+    ) -> Tuple[bool, int, int, int]:
+        return self.process_voice_activity(
+            guild_id=str(guild_id),
+            user_id=str(user_id),
+            username=str(username or "User"),
+            display_name=str(display_name or username or "User"),
+            activity_type=activity_type,
+            cooldown_seconds=cooldown_seconds,
+            exp_gain=int(custom_exp),
+        )
+
     def get_profile(self, guild_id: str, user_id: str, username: str = "User", display_name: str = "User") -> Dict:
         # Check buffer first for latest state
         buffer_key = (guild_id, user_id)
