@@ -713,8 +713,47 @@ def _extract_vid_from_url_or_registry(query_or_url: str, title: str = "", artist
     return ""
 
 
+_SPOTIFY_SHORT_URL_RE = re.compile(
+    r"^https?://(?:www\.)?(?:spotify\.link|spoti\.fi)/[A-Za-z0-9_-]+",
+    re.IGNORECASE,
+)
+
+
+def _expand_spotify_short_url(url: str) -> str:
+    raw = (url or "").strip()
+    if not _SPOTIFY_SHORT_URL_RE.match(raw):
+        return raw
+    ok, _ = validate_external_url(raw)
+    if not ok:
+        return raw
+    try:
+        req = urllib.request.Request(
+            raw,
+            headers={"User-Agent": DEFAULT_STREAM_USER_AGENT},
+            method="GET",
+        )
+        with build_safe_url_opener().open(req, timeout=6.0) as resp:
+            final_url = str(getattr(resp, "geturl", lambda: raw)() or raw).strip()
+            if SPOTIFY_URL_RE.match(final_url):
+                return final_url
+            body = resp.read(65536).decode("utf-8", errors="ignore")
+            m_open = re.search(
+                r"https?://open\.spotify\.com/(?:intl-[a-z0-9-]+/)?(?:track|album|playlist)/[A-Za-z0-9]{22}",
+                body,
+                re.IGNORECASE,
+            )
+            if m_open:
+                return m_open.group(0)
+    except Exception:
+        pass
+    return raw
+
+
 def classify_music_input(query_or_url: str) -> Tuple[str, Optional[str]]:
     text = (query_or_url or "").strip()
+    if _SPOTIFY_SHORT_URL_RE.match(text):
+        text = _expand_spotify_short_url(text)
+
     if "open.spotify.com/search/" in text:
         path_part = text.split("open.spotify.com/search/", 1)[-1].split("?", 1)[0]
         slug = urllib.parse.unquote(path_part).strip("/")
@@ -992,20 +1031,26 @@ MUSIC_VIDEO_INDICATOR_RE = re.compile(
 )
 
 
-def _is_album_or_compilation(raw_title: str, duration_sec: int = 0, channel_name: str = "") -> bool:
+def _is_album_or_compilation(
+    raw_title: str,
+    duration_sec: int = 0,
+    channel_name: str = "",
+    allow_any_duration: bool = False,
+) -> bool:
     if not raw_title:
         return True
     combined_check = f"{raw_title} {channel_name}"
-    if ALBUM_OR_NON_MUSIC_RE.search(combined_check):
+    if not allow_any_duration and ALBUM_OR_NON_MUSIC_RE.search(combined_check):
         return True
     if "#top" in combined_check.lower():
         return True
     if raw_title.count("|") >= 2 or raw_title.count("//") >= 2:
         return True
-    if duration_sec > MAX_SINGLE_DURATION_SEC:
-        return True
-    if 0 < duration_sec < MIN_SINGLE_DURATION_SEC:
-        return True
+    if not allow_any_duration:
+        if duration_sec > MAX_SINGLE_DURATION_SEC:
+            return True
+        if 0 < duration_sec < MIN_SINGLE_DURATION_SEC:
+            return True
     return False
 
 
@@ -1154,9 +1199,15 @@ def _search_youtube_with_views(
                         is_official_artist = True
                 is_topic_master = "- topic" in raw_ch_low or is_yt_music_provided
 
+                allow_any_dur = (
+                    expected_duration_sec > MAX_SINGLE_DURATION_SEC
+                    or (0 < expected_duration_sec < MIN_SINGLE_DURATION_SEC)
+                )
                 dur_text = vr.get("lengthText", {}).get("simpleText", "")
                 duration_sec = _parse_duration_str(dur_text)
-                if duration_sec <= 0 or _is_album_or_compilation(raw_title, duration_sec, raw_channel):
+                if duration_sec <= 0 or _is_album_or_compilation(
+                    raw_title, duration_sec, raw_channel, allow_any_duration=allow_any_dur
+                ):
                     continue
 
                 view_str = (
@@ -1168,7 +1219,9 @@ def _search_youtube_with_views(
                     continue
 
                 song_title, artist_name = _clean_youtube_title_and_artist(raw_title, raw_channel)
-                if _is_album_or_compilation(song_title, duration_sec, artist_name):
+                if _is_album_or_compilation(
+                    song_title, duration_sec, artist_name, allow_any_duration=allow_any_dur
+                ):
                     continue
 
                 base_key = f"{normalize_title_only(song_title)}::{normalize_artist_only(artist_name)}"
@@ -1805,6 +1858,7 @@ def resolve_direct_youtube_video_link(url_or_query: str) -> Optional[TrackCandid
     if cand:
         cand.source_type = "youtube"
         cand.source_url = canonical_url
+        cand.stream_url = ""
         cand.album = "YouTube Direct Link"
         cand.notice = "Direct YouTube Link (1 Audio Eksak)"
         return cand
@@ -1941,6 +1995,9 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
             for c in CURATED_YOUTUBE_SPOTIFY_CATALOG[:max_items]
         ]
 
+    if _SPOTIFY_SHORT_URL_RE.match(cleaned):
+        cleaned = _expand_spotify_short_url(cleaned)
+
     kind, parsed_val = classify_music_input(cleaned)
     if kind == "search_query" and parsed_val:
         cleaned = parsed_val
@@ -1957,9 +2014,30 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
         except Exception:
             pass
     elif kind == "youtube":
+        if "list=" in cleaned.lower() and (
+            "/playlist" in cleaned.lower()
+            or not re.search(r"(?:[?&]v=|youtu\.be/)[A-Za-z0-9_-]{11}", cleaned, re.IGNORECASE)
+        ):
+            yt_pl = _extract_youtube_playlist_tracks(cleaned, max_tracks=max_items)
+            if yt_pl and yt_pl.get("tracks"):
+                return yt_pl["tracks"][:max_items]
         direct_cand = resolve_direct_youtube_video_link(cleaned)
         if direct_cand:
             return [direct_cand]
+    elif kind == "radio_url" and parsed_val:
+        return [
+            TrackCandidate(
+                title="Direct Audio Stream",
+                artist="External URL",
+                album="Direct Stream",
+                duration_sec=0,
+                source_type="radio",
+                source_url=parsed_val,
+                stream_url=parsed_val,
+                thumbnail_url="",
+                notice="Direct Audio URL",
+            )
+        ]
 
     query_wants_mv = bool(MV_REQUEST_RE.search(cleaned))
     requested_variant_cats = _detect_requested_variant_categories(cleaned)
@@ -2228,6 +2306,7 @@ def resolve_spotify_link(url_or_id: str) -> TrackCandidate:
                 raise ValueError("Bukan tautan Spotify yang valid.")
 
     sp_type = kind.replace("spotify_", "")
+    url = f"https://open.spotify.com/{sp_type}/{sp_id}"
     entity = _fetch_spotify_embed_entity(sp_type, sp_id)
 
     title = ""
@@ -2243,7 +2322,7 @@ def resolve_spotify_link(url_or_id: str) -> TrackCandidate:
         if not artist:
             artist = str(entity.get("subtitle") or "").replace("\xa0", " ").strip()
         if entity.get("duration"):
-            duration_sec = max(MIN_SINGLE_DURATION_SEC, min(MAX_SINGLE_DURATION_SEC, int(entity["duration"]) // 1000))
+            duration_sec = max(1, int(entity["duration"]) // 1000)
         cover_sources = (
             entity.get("visualIdentity", {}).get("image", [])
             or entity.get("coverArt", {}).get("sources", [])
@@ -2298,30 +2377,38 @@ def resolve_spotify_link(url_or_id: str) -> TrackCandidate:
     clean_title, clean_artist = _clean_youtube_title_and_artist(title, artist)
 
     spotify_title_lower = title.lower()
-    has_special_version = bool(SPECIAL_VERSION_KEYWORDS_RE.search(spotify_title_lower))
+    requested_sp_cats = _detect_requested_variant_categories(title)
+    has_special_version = bool(requested_sp_cats or SPECIAL_VERSION_KEYWORDS_RE.search(spotify_title_lower))
     special_keywords_found = SPECIAL_VERSION_KEYWORDS_RE.findall(spotify_title_lower)
     special_keywords_str = " ".join(special_keywords_found) if special_keywords_found else ""
 
     search_queries = []
-    if has_special_version and special_keywords_str:
-        search_queries.append(f"{clean_artist} {clean_title} {special_keywords_str} audio")
-        search_queries.append(f"{clean_artist} {clean_title} {special_keywords_str} official audio")
-        search_queries.append(f"{clean_title} {special_keywords_str} audio")
+    if has_special_version:
+        search_queries.append(f"{clean_artist} {title}".strip())
+        if special_keywords_str:
+            search_queries.append(f"{clean_artist} {clean_title} {special_keywords_str} audio")
+        search_queries.append(f"{title} audio".strip())
     else:
         search_queries.append(f"{clean_artist} {clean_title} official audio")
         search_queries.append(f"{clean_artist} {clean_title} audio")
         search_queries.append(f"{clean_title} official audio")
-        search_queries.append(f"{clean_artist} {clean_title} lyrics")
+        search_queries.append(f"{clean_artist} {clean_title}")
 
     best_match = None
     best_score = -1
+    allow_long_sp = final_dur > MAX_SINGLE_DURATION_SEC or (0 < final_dur < MIN_SINGLE_DURATION_SEC)
 
     for sq in search_queries:
-        matched = search_youtube_http(sq, limit=3, default_source_type="spotify_matched")
+        matched = search_youtube_http(
+            sq,
+            limit=4,
+            default_source_type="spotify_matched",
+            expected_duration_sec=final_dur,
+        )
         for idx, cand in enumerate(matched):
-            if _is_album_or_compilation(cand.title, cand.duration_sec, cand.artist):
-                continue
-            if not has_special_version and _is_music_video(cand.title):
+            if _is_album_or_compilation(
+                cand.title, cand.duration_sec, cand.artist, allow_any_duration=allow_long_sp
+            ):
                 continue
 
             score = int(_compute_fuzzy_song_match_score(f"{clean_title} {clean_artist}", cand.title, cand.artist) * 1200)
@@ -2680,6 +2767,7 @@ def extract_spotify_playlist_tracks(url_or_id: str, max_tracks: int = 50) -> Dic
                 raise ValueError("URL harus berupa tautan Playlist/Album YouTube atau Spotify yang valid.")
 
     sp_type = "playlist" if kind == "spotify_playlist" else "album"
+    url = f"https://open.spotify.com/{sp_type}/{sp_id}"
     entity = _fetch_spotify_embed_entity(sp_type, sp_id)
     if not entity and sp_type == "playlist":
         entity = _fetch_spotify_embed_entity("album", sp_id)
@@ -2704,9 +2792,7 @@ def extract_spotify_playlist_tracks(url_or_id: str, max_tracks: int = 50) -> Dic
             if not t_title:
                 continue
             t_dur_ms = int(raw_trk.get("duration") or 180000)
-            t_dur_sec = max(MIN_SINGLE_DURATION_SEC, min(MAX_SINGLE_DURATION_SEC, t_dur_ms // 1000))
-            if _is_album_or_compilation(t_title, t_dur_sec, t_artist):
-                continue
+            t_dur_sec = max(1, t_dur_ms // 1000)
             t_uri = str(raw_trk.get("uri") or "")
             track_sp_id = t_uri.split(":")[-1] if "spotify:track:" in t_uri else ""
             track_source_url = (

@@ -81,11 +81,11 @@ class LRUCache:
 
 
 SPOTIFY_URL_RE = re.compile(
-    r"^https?://open\.spotify\.com/(?:intl-[a-z]{2}/)?(track|album|playlist)/([A-Za-z0-9]+)",
+    r"^https?://open\.spotify\.com/(?:intl-[a-z0-9-]+/)?(track|album|playlist)/([A-Za-z0-9]+)",
     re.IGNORECASE,
 )
 YOUTUBE_URL_RE = re.compile(
-    r"^https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?v=|playlist\?list=|live/|shorts/)|youtu\.be/)([A-Za-z0-9_-]+)",
+    r"^https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|playlist\?(?:[^#\s]*&)?list=|live/|shorts/)|youtu\.be/)([A-Za-z0-9_-]+)",
     re.IGNORECASE,
 )
 

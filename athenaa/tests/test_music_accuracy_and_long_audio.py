@@ -16,10 +16,13 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.response import addinfourl
 
+from app.services.music_cache import TrackCandidate
 from app.services.music_service import (
     _SEARCH_RESULT_CACHE,
     _TRACK_META_REGISTRY,
     _to_safe_ytdlp_target,
+    classify_music_input,
+    extract_spotify_playlist_tracks,
     recommend_autoplay_tracks,
     search_songs_with_singer,
 )
@@ -564,6 +567,67 @@ class TestMusicAccuracyAndLongAudio(unittest.TestCase):
                 any(bad_id in u for u in picked_urls),
                 f"Autoplay tidak boleh memilih varian live/acapella/instrumental/spedup ({bad_id}): {picked_urls}",
             )
+
+
+    def test_11_direct_links_bypass_all_filters(self) -> None:
+        # 1. Kedua format link YouTube (watch?v= & youtu.be/ dengan ?si=) wajib langsung cocok video ID-nya
+        self.assertEqual(
+            classify_music_input("https://www.youtube.com/watch?v=bESGLojNYSo"),
+            ("youtube", "bESGLojNYSo"),
+        )
+        self.assertEqual(
+            classify_music_input("https://youtu.be/bESGLojNYSo?si=sharetoken123"),
+            ("youtube", "bESGLojNYSo"),
+        )
+        self.assertEqual(
+            classify_music_input("https://open.spotify.com/intl-id/track/4cOdK2wGLETKBW3PvgPWqT?si=abc"),
+            ("spotify_track", "4cOdK2wGLETKBW3PvgPWqT"),
+        )
+
+        # 2. Shortlink Spotify HP (spotify.link/...) wajib ter-expand ke open.spotify.com
+        with patch(
+            "app.services.music_service._expand_spotify_short_url",
+            return_value="https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+        ):
+            self.assertEqual(
+                classify_music_input("https://spotify.link/AbCdEf12345"),
+                ("spotify_track", "4cOdK2wGLETKBW3PvgPWqT"),
+            )
+
+        # 3. Link YouTube langsung (1 jam + Sped Up + Live + parameter si= sebelum v=) wajib diputar persis tanpa filter
+        long_random_cand = TrackCandidate(
+            title="1 Hour Speed Up + Superbass Live Mix",
+            artist="Random DJ Channel",
+            album="YouTube Audio",
+            duration_sec=3720,
+            source_type="youtube",
+            source_url="https://www.youtube.com/watch?v=1hrMixVid01",
+            stream_url="https://rr1---sn-example.googlevideo.com/videoplayback",
+            thumbnail_url="https://i.ytimg.com/vi/1hrMixVid01/hqdefault.jpg",
+        )
+        with patch("app.services.music_service.extract_with_ytdlp", return_value=long_random_cand):
+            res_yt = search_songs_with_singer("https://www.youtube.com/watch?si=abc123&v=1hrMixVid01", limit=5)
+
+        self.assertEqual(len(res_yt), 1)
+        self.assertIn("1hrMixVid01", res_yt[0].source_url)
+        self.assertEqual(res_yt[0].duration_sec, 3720, "Durasi 1 jam+ dari link langsung tidak boleh dipotong/diblokir")
+        self.assertEqual(res_yt[0].stream_url, "", "Direct YT link harus mengosongkan stream_url agar melewati local progressive cache")
+
+        # 4. Link Spotify Playlist: lagu > 9 menit, interlude < 35 detik, & versi Live/Remix TIDAK boleh dibuang
+        fake_sp_entity = {
+            "name": "User Custom Mix",
+            "trackList": [
+                {"title": "1 Hour Lofi Study Mix", "subtitle": "Chill Beats", "duration": 3600000, "uri": "spotify:track:aaaaaaaaaaaaaaaaaaaaaa"},
+                {"title": "be alright (live)", "subtitle": "Ariana Grande", "duration": 175000, "uri": "spotify:track:bbbbbbbbbbbbbbbbbbbbbb"},
+                {"title": "Short Intro", "subtitle": "Band", "duration": 18000, "uri": "spotify:track:cccccccccccccccccccccc"},
+            ],
+        }
+        with patch("app.services.music_service._fetch_spotify_embed_entity", return_value=fake_sp_entity):
+            pl = extract_spotify_playlist_tracks("https://open.spotify.com/playlist/1234567890123456789012")
+
+        self.assertEqual(len(pl["tracks"]), 3, "Semua lagu di playlist link user harus dimuat tanpa filter")
+        self.assertEqual(pl["tracks"][0].duration_sec, 3600)
+        self.assertEqual(pl["tracks"][2].duration_sec, 18)
 
 if __name__ == "__main__":
     unittest.main()
