@@ -56,7 +56,7 @@
   }
 
   async function apiJson(url, opts) {
-    const o = Object.assign({}, opts || {});
+    const o = Object.assign({ credentials: 'include' }, opts || {});
     o.headers = authHeaders(o.headers);
     const res = await fetch(url, o);
     const data = await res.json().catch(() => ({}));
@@ -75,7 +75,7 @@
     if (!state.user || !g) return false;
     if (typeof g.is_guild_admin === 'boolean') return g.is_guild_admin;
     if (Array.isArray(g.admin_user_ids)) return g.admin_user_ids.includes(String(state.user.id));
-    return !!(state.user.isAdmin || state.user.isOwner);
+    return !!state.user.isAdmin;
   }
 
   // =========================================================================
@@ -1477,6 +1477,9 @@
     initAmbientVisualizer();
     Motion.bootEntrance();
     await checkSession();
+    if (!state.user && state.oauthConfigured) {
+      return;
+    }
     await loadGuilds();
     connectWebSocket();
     loadMusicState();

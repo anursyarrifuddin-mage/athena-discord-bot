@@ -52,3 +52,5 @@ Thumbs.db
 .playwright-cli/
 release_artifacts/
 *.zip
+.remember/
+.agents/

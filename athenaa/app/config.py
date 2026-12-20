@@ -180,8 +180,6 @@ class AppConfig:
 
     def get_ambience_url(self, tema: str) -> str:
         t = (tema or "rain").strip().lower()
-        if t.startswith(("http://", "https://")):
-            return t
         env_map = {
             "rain": os.environ.get("AMBIENCE_RAIN_URL", "").strip() or self.ambience_rain_url,
             "cafe": os.environ.get("AMBIENCE_CAFE_URL", "").strip() or self.ambience_cafe_url,

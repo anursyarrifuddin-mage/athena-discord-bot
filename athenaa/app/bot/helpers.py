@@ -434,7 +434,7 @@ def _format_clean_course_display(raw_course: str) -> str:
     menjadi label terstruktur yang tetap mempertahankan nama asli untuk kompatibilitas pencarian.
     """
     raw = str(raw_course or "Mata Kuliah Umum").strip()
-    m = re.search(r"\[([A-Za-z0-9]+)-([^(\]\-]+)(?:\\(([^)]+)\\))?\]", raw)
+    m = re.search(r"\[([A-Za-z0-9]+)-([^(\]\-]+)(?:\(([^)]+)\))?\]", raw)
     if m:
         kelas = m.group(1).strip()
         matkul = m.group(2).strip()

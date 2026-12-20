@@ -138,6 +138,10 @@ class CryptoGenerateKeyRequest(BaseModel):
 START_TIME = time.time()
 MAX_SESSIONS_PER_USER = 5
 rate_limiter = SlidingWindowRateLimiter(max_requests=1000, window_seconds=60)
+rsa_keygen_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
+CRYPTO_MAX_TEXT_CHARS = 50000
+CRYPTO_MAX_STAGES = 10
+CRYPTO_MAX_KEY_CHARS = 8192
 academy_service = AcademyService()
 leveling_service = LevelingService()
 backup_service = BackupService()
@@ -1084,8 +1088,8 @@ def _issue_single_discord_session(
     """
     _ensure_multi_session_table()
     uid_str = str(user_id or "").strip()
-    resolved_owner = bool(is_owner) if is_owner is not None else (uid_str == str(settings.owner_discord_id or ""))
-    resolved_admin = bool(is_admin) or resolved_owner
+    resolved_owner = False
+    resolved_admin = bool(is_admin)
     resolved_dj = bool(has_dj_role) if has_dj_role is not None else resolved_admin
 
     new_token = f"athenaa_sess_{uid_str}_{secrets.token_hex(12)}"
@@ -1250,12 +1254,8 @@ def _get_session_from_token(token: str) -> Optional[Dict[str, Any]]:
         return None
     row_keys = row.keys()
     uid_str = str(row["user_id"])
-    is_owner = bool(row["is_owner"]) if "is_owner" in row_keys else (uid_str == str(settings.owner_discord_id or ""))
-    if uid_str == str(settings.owner_discord_id or ""):
-        is_owner = True
-    is_admin = bool(row["is_admin"]) if "is_admin" in row_keys else is_owner
-    if is_owner:
-        is_admin = True
+    is_owner = False
+    is_admin = bool(row["is_admin"]) if "is_admin" in row_keys else False
     has_dj = bool(row["has_dj_role"]) if "has_dj_role" in row_keys else is_admin
     raw_gids = str(row["user_guild_ids"] or "") if "user_guild_ids" in row_keys else ""
     raw_admin_gids = (
@@ -1391,6 +1391,15 @@ def create_fastapi_app():
         allow_headers=["Authorization", "Content-Type", "Range"],
         expose_headers=["Content-Range", "Accept-Ranges", "Content-Length", "Content-Type"],
     )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        return response
 
     def _build_user_voice_map() -> Dict[str, Dict[str, Any]]:
         """
@@ -1609,7 +1618,7 @@ def create_fastapi_app():
             elif oauth_admin_gids_set is not None:
                 admins_for_g = [uid_s] if (uid_s and gid_r in oauth_admin_gids_set) else []
             else:
-                admins_for_g = [str(settings.owner_discord_id)] if settings.owner_discord_id else []
+                admins_for_g = []
 
             is_user_guild_admin = bool(uid_s and uid_s in admins_for_g) if uid_s else False
             d["admin_user_ids"] = admins_for_g
@@ -1735,49 +1744,89 @@ def create_fastapi_app():
         target_g = next((g for g in synced if str(g.get("guild_id")) == str(guild_id)), None)
         return bool(target_g and uid_s in (target_g.get("admin_user_ids") or []))
 
+    def _is_user_guild_member(request: Request, sess: Dict[str, Any], guild_id: str) -> bool:
+        u = sess.get("user") or {}
+        uid_s = str(u.get("id") or "").strip()
+        if not uid_s:
+            return False
+        ugids = [str(g).strip() for g in (u.get("user_guild_ids") or []) if str(g).strip()]
+        live_bot = getattr(request.app.state, "bot", None)
+        has_live_guilds = bool(live_bot is not None and (getattr(live_bot, "guilds", None) or []))
+        if not has_live_guilds and not ugids:
+            return True
+        synced = _list_synchronized_guilds(
+            user_id=uid_s,
+            user_guild_ids=ugids,
+            user_admin_guild_ids=u.get("user_admin_guild_ids"),
+        )
+        return any(str(g.get("guild_id")) == str(guild_id) for g in synced)
+
+    def _get_user_guild_roles(request: Request, sess: Optional[Dict[str, Any]], guild_id: str) -> List[str]:
+        if not sess:
+            return []
+        u = sess.get("user") or {}
+        uid_s = str(u.get("id") or "").strip()
+        roles_out: List[str] = []
+        live_bot = getattr(request.app.state, "bot", None)
+        if live_bot is not None and uid_s.isdigit():
+            try:
+                for g in getattr(live_bot, "guilds", []) or []:
+                    if str(getattr(g, "id", "") or "").strip() != str(guild_id):
+                        continue
+                    m_obj = g.get_member(int(uid_s)) if hasattr(g, "get_member") else None
+                    if m_obj is not None:
+                        for r in getattr(m_obj, "roles", []) or []:
+                            rid = str(getattr(r, "id", "") or "").strip()
+                            if rid:
+                                roles_out.append(rid)
+                    break
+            except Exception:
+                pass
+        return roles_out
+
     def _require_guild_session(request: Request, guild_id: str = "", require_admin: bool = False) -> Optional[Dict[str, Any]]:
         sess = _extract_session(request)
         if not sess:
             if _is_production_auth_required(request):
                 raise HTTPException(status_code=401, detail="Autentikasi diperlukan. Silakan login melalui Discord.")
             return None
-        if require_admin and guild_id:
-            if not _is_user_guild_admin(request, sess, guild_id):
+        if guild_id:
+            if not _is_user_guild_member(request, sess, guild_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Akses Ditolak: Kamu tidak terdaftar sebagai anggota server Discord ini.",
+                )
+            if require_admin and not _is_user_guild_admin(request, sess, guild_id):
                 raise HTTPException(
                     status_code=403,
                     detail="Akses Ditolak: Hanya Administrator Server ini yang diizinkan melakukan aksi tersebut.",
                 )
         return sess
 
-    def _verify_owner_or_admin(request: Request, guild_id: str = "", owner_only: bool = True) -> Dict[str, Any]:
+    def _verify_owner_or_admin(request: Request, guild_id: str = "", owner_only: bool = False) -> Dict[str, Any]:
         sess = _extract_session(request)
-        if sess:
-            u = sess.get("user") or {}
-            uid = str(u.get("id") or "")
-            is_true_owner = bool(uid and uid == str(settings.owner_discord_id or "").strip())
-            if is_true_owner:
-                return sess
-            if not owner_only and guild_id and _is_user_guild_admin(request, sess, guild_id):
+        if not sess:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        u = sess.get("user") or {}
+        uid = str(u.get("id") or "").strip()
+        if guild_id:
+            if _is_user_guild_admin(request, sess, guild_id):
                 return sess
             raise HTTPException(
                 status_code=403,
-                detail="Akses Ditolak: Hanya Bot Owner yang diizinkan mengakses endpoint sistem ini.",
+                detail="Akses Ditolak: Hanya Administrator Server ini yang diizinkan mengakses endpoint sistem ini.",
             )
-        # Fallback jika query is_owner=true dikirim pada mode lokal tanpa OAuth
-        if request.query_params.get("is_owner") == "true" and not (settings.discord_client_id and settings.discord_client_secret):
-            return {
-                "session_token": "local_owner",
-                "user": {
-                    "id": str(settings.owner_discord_id),
-                    "name": "Aetheriaaa",
-                    "discordTag": "@filisim",
-                    "roleLabel": "Bot Owner",
-                    "isOwner": True,
-                    "hasDjRole": True,
-                    "isAdmin": True,
-                },
-            }
-        raise HTTPException(status_code=401, detail="Authentication required.")
+        synced = _list_synchronized_guilds(
+            user_id=uid,
+            user_guild_ids=u.get("user_guild_ids") or [],
+            user_admin_guild_ids=u.get("user_admin_guild_ids"),
+        )
+        if any(uid in (g.get("admin_user_ids") or []) for g in synced):
+            return sess
+        raise HTTPException(
+            status_code=403,
+            detail="Akses Ditolak: Hanya Administrator Server Discord yang diizinkan mengakses endpoint sistem ini.",
+        )
 
     @app.get("/health")
     @app.get("/api/health")
@@ -1854,36 +1903,6 @@ def create_fastapi_app():
                 "max_sessions": MAX_SESSIONS_PER_USER,
                 "oauth_configured": oauth_ready,
             }
-        if not oauth_ready and request.query_params.get("auto_bootstrap") == "1":
-            with db_manager.transaction() as conn:
-                row = conn.execute(
-                    "SELECT * FROM discord_user_sessions ORDER BY created_at DESC LIMIT 1"
-                ).fetchone()
-                if not row:
-                    row = conn.execute(
-                        "SELECT * FROM discord_sessions ORDER BY created_at DESC LIMIT 1"
-                    ).fetchone()
-            if row:
-                row_keys = row.keys()
-                uid_str = str(row["user_id"])
-                is_owner = bool(row["is_owner"]) if "is_owner" in row_keys else (uid_str == str(settings.owner_discord_id or ""))
-                is_admin = bool(row["is_admin"]) if "is_admin" in row_keys else is_owner
-                has_dj = bool(row["has_dj_role"]) if "has_dj_role" in row_keys else is_admin
-                return {
-                    "authenticated": True,
-                    "session_token": row["session_token"],
-                    "user": {
-                        "id": uid_str,
-                        "name": row["username"],
-                        "discordTag": row["discord_tag"],
-                        "roleLabel": row["role_label"],
-                        "isOwner": is_owner,
-                        "hasDjRole": has_dj,
-                        "isAdmin": is_admin,
-                    },
-                    "max_sessions": MAX_SESSIONS_PER_USER,
-                    "oauth_configured": oauth_ready,
-                }
         return {
             "authenticated": False,
             "error": "Masuk dengan akun Discord untuk mengakses panel.",
@@ -2035,7 +2054,8 @@ def create_fastapi_app():
         if not code or not settings.discord_client_id or not settings.discord_client_secret:
             return HTMLResponse("<h3>Parameter OAuth2 Discord tidak lengkap.</h3>", status_code=400)
         expected_state = (request.cookies.get("athenaa_oauth_state") or "").strip()
-        if expected_state and not hmac.compare_digest(expected_state, (state or "").strip()):
+        incoming_state = (state or "").strip()
+        if not expected_state or not incoming_state or not hmac.compare_digest(expected_state, incoming_state):
             return HTMLResponse("<h3>Verifikasi keamanan OAuth2 (state CSRF) tidak valid. Silakan ulangi login.</h3>", status_code=400)
 
         redirect_uri = _resolve_oauth_redirect_uri(request)
@@ -2072,7 +2092,7 @@ def create_fastapi_app():
             disc = str(user_data.get("discriminator") or "0")
             utag = f"@{raw_username}" if disc == "0" else f"{raw_username}#{disc}"
 
-            is_admin = uid == str(settings.owner_discord_id or "").strip()
+            is_admin = False
 
             # Cek daftar server yang diikuti user (OAuth2 /users/@me/guilds) & permission Administrator PER SERVER
             oauth_user_guild_ids: List[str] = []
@@ -2111,7 +2131,7 @@ def create_fastapi_app():
                         if gid_s and gid_s not in oauth_user_admin_guild_ids:
                             oauth_user_admin_guild_ids.append(gid_s)
 
-            is_owner = uid == str(settings.owner_discord_id or "").strip()
+            is_owner = False
             has_dj_role = is_admin
             role_label = "Admin Server" if is_admin else "Member"
 
@@ -2181,8 +2201,11 @@ def create_fastapi_app():
                 value=token_str,
                 max_age=604800,
                 path="/",
+                httponly=True,
+                secure=redirect_uri.startswith("https://"),
                 samesite="lax",
             )
+            response.delete_cookie("athenaa_oauth_state", path="/")
             return response
         except Exception as exc:
             print(f"[OAUTH ERROR] {exc}")
@@ -2213,6 +2236,16 @@ def create_fastapi_app():
                     "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length, Content-Type",
                 },
             )
+
+        await rate_limit_dependency(request)
+        _require_guild_session(request, guild_id=guild_id)
+
+        from app.security.validators import build_safe_url_opener, validate_external_url
+
+        if q and "://" in q:
+            ok_q, reason_q = validate_external_url(q, resolve_dns=True)
+            if not ok_q:
+                raise HTTPException(status_code=403, detail=f"Query stream ditolak filter keamanan SSRF: {reason_q}")
 
         st = queue_service.get_state(guild_id)
         target_track = None
@@ -2273,13 +2306,12 @@ def create_fastapi_app():
         if not raw_stream_url:
             raise HTTPException(status_code=404, detail="Stream audio belum tersedia untuk lagu ini.")
 
-        from app.security.validators import validate_external_url
         if Path(raw_stream_url).is_file():
             try:
                 from app.services.music_service import _LOCAL_AUDIO_CACHE_DIR
                 allowed_cache_dir = Path(_LOCAL_AUDIO_CACHE_DIR).resolve()
                 resolved_stream_p = Path(raw_stream_url).resolve()
-                if not str(resolved_stream_p).startswith(str(allowed_cache_dir)):
+                if not resolved_stream_p.is_relative_to(allowed_cache_dir):
                     raise HTTPException(status_code=403, detail="Akses file lokal ditolak.")
             except HTTPException:
                 raise
@@ -2310,16 +2342,20 @@ def create_fastapi_app():
         if not ok_url:
             raise HTTPException(status_code=403, detail=f"URL stream ditolak filter keamanan SSRF: {reason_url}")
 
+        safe_opener = build_safe_url_opener()
+
         def _open_upstream(stream_target: str):
             upstream_req = urllib.request.Request(
                 stream_target,
                 headers=req_headers,
                 method="HEAD" if request.method == "HEAD" else "GET",
             )
-            return urllib.request.urlopen(upstream_req, timeout=12.0)
+            return safe_opener.open(upstream_req, timeout=12.0)
 
         try:
             upstream_resp = await asyncio.to_thread(_open_upstream, raw_stream_url)
+        except ValueError as ssrf_exc:
+            raise HTTPException(status_code=403, detail=str(ssrf_exc))
         except Exception:
             # Jika URL stream googlevideo sudah kedaluwarsa, ekstrak ulang 1x
             if target_track is not None and target_track.source_type != "radio":
@@ -2334,9 +2370,14 @@ def create_fastapi_app():
                 info_retry = await asyncio.to_thread(extract_playable_stream_ytdlp, extract_q)
                 if info_retry and info_retry.get("stream_url"):
                     raw_stream_url = str(info_retry["stream_url"])
+                    ok_retry, reason_retry = validate_external_url(raw_stream_url, resolve_dns=True)
+                    if not ok_retry:
+                        raise HTTPException(status_code=403, detail=f"URL stream ditolak filter keamanan SSRF: {reason_retry}")
                     target_track.stream_url = raw_stream_url
                     try:
                         upstream_resp = await asyncio.to_thread(_open_upstream, raw_stream_url)
+                    except ValueError as ssrf_exc2:
+                        raise HTTPException(status_code=403, detail=str(ssrf_exc2))
                     except Exception as exc2:
                         raise HTTPException(status_code=502, detail=f"Gagal memuat stream audio: {exc2}")
                 else:
@@ -2388,18 +2429,22 @@ def create_fastapi_app():
     # =========================================================================
     @app.get("/api/guilds")
     async def api_guilds(request: Request):
-        sess = _extract_session(request)
+        sess = _require_guild_session(request)
         uid = str(sess["user"]["id"]) if sess and sess.get("user") else ""
         ugids = (sess["user"].get("user_guild_ids") if sess and sess.get("user") else None) or []
         u_admin_gids = sess["user"].get("user_admin_guild_ids") if sess and sess.get("user") else None
+        synced_guilds = _list_synchronized_guilds(
+            user_id=uid,
+            user_guild_ids=ugids,
+            user_admin_guild_ids=u_admin_gids,
+        )
+        allowed_gids = {str(g.get("guild_id") or "") for g in synced_guilds if g.get("guild_id")}
         vinfo = _find_user_voice_info(uid) if uid else None
+        if vinfo and str(vinfo.get("guild_id") or "") not in allowed_gids:
+            vinfo = None
         return {
-            "guilds": _list_synchronized_guilds(
-                user_id=uid,
-                user_guild_ids=ugids,
-                user_admin_guild_ids=u_admin_gids,
-            ),
-            "user_voice_map": _build_user_voice_map(),
+            "guilds": synced_guilds,
+            "user_voice_map": _filter_voice_map_for_guilds(_build_user_voice_map(), allowed_gids),
             "active_voice_guild_id": vinfo["guild_id"] if vinfo else "",
             "active_voice_channel_name": vinfo["voice_channel_name"] if vinfo else "",
         }
@@ -2435,6 +2480,15 @@ def create_fastapi_app():
                         detail="Akses Ditolak: Kamu berstatus Member biasa di server ini. Hanya Administrator Server yang dapat mengubah pengaturan server.",
                     )
         body = await request.json()
+        raw_ics_url = str(body.get("moodle_ics_url_encrypted") or "").strip()
+        if raw_ics_url:
+            from app.security.validators import validate_external_url
+            ok_ics, reason_ics = validate_external_url(raw_ics_url, resolve_dns=True)
+            if not ok_ics:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"URL iCal Moodle ditolak filter keamanan SSRF: {reason_ics}",
+                )
         now_iso = _utc_now()
         allowed_fields = (
             "music_channel_id",
@@ -2591,7 +2645,7 @@ def create_fastapi_app():
 
     @app.get("/api/guilds/{guild_id}/music/state")
     async def api_music_state(guild_id: str, request: Request):
-        sess = _extract_session(request)
+        sess = _require_guild_session(request, guild_id=guild_id)
         uid = str(sess["user"]["id"]) if sess and sess.get("user") else ""
         vinfo = _find_user_voice_info(uid) if uid else None
         vc_in_this_guild = _find_user_voice_in_guild(guild_id, uid) if uid else None
@@ -2614,7 +2668,7 @@ def create_fastapi_app():
             elif not st_data.get("is_playing") and not st_data.get("is_paused"):
                 st_data["voice_channel_id"] = ""
                 st_data["voice_channel_name"] = "Belum Terhubung"
-        st_data["user_voice_map"] = _build_user_voice_map()
+        st_data["user_voice_map"] = _filter_voice_map_for_guilds(_build_user_voice_map(), {str(guild_id)})
         st_data["active_voice_guild_id"] = vinfo["guild_id"] if vinfo else ""
         st_data["user_in_this_guild_voice"] = bool(vc_in_this_guild)
         st_data["voice_listeners"] = _get_guild_voice_listeners(guild_id, st_data.get("host_user_id", ""))
@@ -2627,15 +2681,12 @@ def create_fastapi_app():
         body: PlayMusicRequest,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
-        requester_id = sess["user"]["id"] if sess else str(body.requester_id or settings.owner_discord_id or "guest")
+        sess = _require_guild_session(request, guild_id=guild_id)
+        requester_id = sess["user"]["id"] if sess else str(body.requester_id or "guest")
         requester_name = sess["user"]["name"] if sess else str(body.requester_name or "Discord Member")
-        if sess:
-            is_owner = str(requester_id) == str(settings.owner_discord_id or "").strip()
-            is_admin = is_owner or _is_user_guild_admin(request, sess, guild_id)
-        else:
-            is_owner = bool(body.is_owner) if body.is_owner is not None else True
-            is_admin = bool(body.is_admin) if body.is_admin is not None else True
+        is_owner = False
+        is_admin = _is_user_guild_admin(request, sess, guild_id) if sess else False
+        resolved_roles = _get_user_guild_roles(request, sess, guild_id) if sess else []
 
         # STRICT PER-GUILD VOICE ISOLATION (Referensi ItzSudhan/Discord-MusicBot v5.1):
         # User WAJIB berada di Voice Channel pada server (guild_id) yang sedang dibuka ini!
@@ -2714,9 +2765,9 @@ def create_fastapi_app():
                         requester_id=requester_id,
                         requester_name=requester_name,
                         play_now=(bool(body.play_now) and idx == 0),
-                        user_roles=body.user_roles or [],
+                        user_roles=resolved_roles,
                         is_admin=is_admin,
-                        is_owner=is_owner,
+                        is_owner=False,
                         dj_role_id=settings.dj_role_id,
                     )
                     if idx == 0:
@@ -2787,9 +2838,9 @@ def create_fastapi_app():
                 requester_id=requester_id,
                 requester_name=requester_name,
                 play_now=bool(body.play_now),
-                user_roles=body.user_roles or [],
+                user_roles=resolved_roles,
                 is_admin=is_admin,
-                is_owner=is_owner,
+                is_owner=False,
                 dj_role_id=settings.dj_role_id,
             )
             if live_bot is not None and hasattr(live_bot, "_schedule_coro") and hasattr(live_bot, "start_or_sync_voice_playback"):
@@ -2812,14 +2863,11 @@ def create_fastapi_app():
         body: ControlMusicRequest,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
-        actor_id = sess["user"]["id"] if sess else str(body.actor_id or settings.owner_discord_id or "web-remote")
-        if sess:
-            is_owner = str(actor_id) == str(settings.owner_discord_id or "").strip()
-            is_admin = is_owner or _is_user_guild_admin(request, sess, guild_id)
-        else:
-            is_owner = bool(body.is_owner) if body.is_owner is not None else True
-            is_admin = bool(body.is_admin) if body.is_admin is not None else True
+        sess = _require_guild_session(request, guild_id=guild_id)
+        actor_id = sess["user"]["id"] if sess else str(body.actor_id or "guest")
+        is_owner = False
+        is_admin = _is_user_guild_admin(request, sess, guild_id) if sess else False
+        resolved_roles = _get_user_guild_roles(request, sess, guild_id) if sess else []
 
         live_bot = getattr(request.app.state, "bot", None)
         if live_bot is not None and getattr(live_bot, "guilds", None) and body.action in ("play_item", "resume", "skip", "pause", "stop"):
@@ -2855,9 +2903,9 @@ def create_fastapi_app():
                     guild_id=guild_id,
                     item_id=body.item_id or "",
                     actor_id=actor_id,
-                    user_roles=body.user_roles or [],
+                    user_roles=resolved_roles,
                     is_admin=is_admin,
-                    is_owner=is_owner,
+                    is_owner=False,
                     dj_role_id=settings.dj_role_id,
                 )
             elif body.action == "remove_item":
@@ -2865,9 +2913,9 @@ def create_fastapi_app():
                     guild_id=guild_id,
                     item_id=body.item_id or "",
                     actor_id=actor_id,
-                    user_roles=body.user_roles or [],
+                    user_roles=resolved_roles,
                     is_admin=is_admin,
-                    is_owner=is_owner,
+                    is_owner=False,
                     dj_role_id=settings.dj_role_id,
                 )
             elif body.action == "move_to_top":
@@ -2875,13 +2923,18 @@ def create_fastapi_app():
                     guild_id=guild_id,
                     item_id=body.item_id or "",
                     actor_id=actor_id,
-                    user_roles=body.user_roles or [],
+                    user_roles=resolved_roles,
                     is_admin=is_admin,
-                    is_owner=is_owner,
+                    is_owner=False,
                     dj_role_id=settings.dj_role_id,
                 )
             elif body.action == "ambience":
                 amb_tema = str(body.value or "rain").strip().lower()
+                if amb_tema not in ("rain", "cafe", "lofi", "night_coding", "piano"):
+                    return JSONResponse(
+                        status_code=400,
+                        content={"error": "Tema ambience tidak valid. Gunakan: rain, cafe, lofi, night_coding, atau piano."},
+                    )
                 amb_url = settings.get_ambience_url(amb_tema)
                 cand_amb = await asyncio.to_thread(resolve_direct_youtube_video_link, amb_url)
                 if cand_amb:
@@ -2896,8 +2949,12 @@ def create_fastapi_app():
                         stream_url=cand_amb.stream_url,
                         thumbnail_url=cand_amb.thumbnail_url,
                         requester_id=actor_id,
-                        requester_name="Web Console",
+                        requester_name=sess["user"]["name"] if sess else "Web Console",
                         play_now=True,
+                        user_roles=resolved_roles,
+                        is_admin=is_admin,
+                        is_owner=False,
+                        dj_role_id=settings.dj_role_id,
                     )
                     if live_bot is not None and hasattr(live_bot, "_schedule_coro") and hasattr(live_bot, "start_or_sync_voice_playback"):
                         live_bot._schedule_coro(live_bot.start_or_sync_voice_playback(guild_id, actor_id))
@@ -2906,9 +2963,9 @@ def create_fastapi_app():
                     guild_id=guild_id,
                     action=body.action,
                     actor_id=actor_id,
-                    user_roles=body.user_roles or [],
+                    user_roles=resolved_roles,
                     is_admin=is_admin,
-                    is_owner=is_owner,
+                    is_owner=False,
                     dj_role_id=settings.dj_role_id,
                     value=body.value,
                 )
@@ -2957,8 +3014,8 @@ def create_fastapi_app():
 
     @app.get("/api/guilds/{guild_id}/library")
     async def api_guild_library(guild_id: str, request: Request):
-        sess = _extract_session(request)
-        user_id = sess["user"]["id"] if sess else settings.owner_discord_id
+        sess = _require_guild_session(request, guild_id=guild_id)
+        user_id = sess["user"]["id"] if sess else "" 
         with db_manager.transaction() as conn:
             favs = conn.execute(
                 "SELECT * FROM favorites WHERE user_id = ? ORDER BY created_at DESC",
@@ -2983,8 +3040,9 @@ def create_fastapi_app():
         }
 
     @app.get("/api/favorites")
-    async def api_get_favorites(user_id: str = Query("")):
-        uid = user_id or settings.owner_discord_id
+    async def api_get_favorites(request: Request, user_id: str = Query("")):
+        sess = _require_guild_session(request)
+        uid = sess["user"]["id"] if sess else (user_id or "")
         with db_manager.transaction() as conn:
             rows = conn.execute(
                 "SELECT * FROM favorites WHERE user_id = ? ORDER BY created_at DESC",
@@ -2995,10 +3053,11 @@ def create_fastapi_app():
     @app.post("/api/favorites")
     @app.post("/api/guilds/{guild_id}/favorites")
     async def api_add_favorite(request: Request, guild_id: str = ""):
+        sess = _require_guild_session(request, guild_id=guild_id)
         body = await request.json()
-        sess = _extract_session(request)
-        user_id = sess["user"]["id"] if sess else str(body.get("user_id") or settings.owner_discord_id)
+        user_id = sess["user"]["id"] if sess else str(body.get("user_id") or "guest")
         fav_id = f"fav-{uuid.uuid4().hex[:10]}"
+        source_url_val = str(body.get("source_url", ""))
         with db_manager.transaction() as conn:
             conn.execute(
                 """
@@ -3015,21 +3074,44 @@ def create_fastapi_app():
                     str(body.get("album", "")),
                     int(body.get("duration_sec", 0)),
                     str(body.get("source_type", "youtube")),
-                    str(body.get("source_url", "")),
+                    source_url_val,
                     str(body.get("thumbnail_url", "")),
                     _utc_now(),
                 ),
             )
+            existing_fav = conn.execute(
+                "SELECT favorite_id FROM favorites WHERE user_id = ? AND source_url = ?",
+                (user_id, source_url_val),
+            ).fetchone()
+            if existing_fav:
+                fav_id = str(existing_fav["favorite_id"])
         return {"ok": True, "favorite_id": fav_id}
 
     @app.delete("/api/favorites/{favorite_id}")
-    async def api_delete_favorite(favorite_id: str):
+    async def api_delete_favorite(favorite_id: str, request: Request):
+        sess = _require_guild_session(request)
         with db_manager.transaction() as conn:
-            conn.execute("DELETE FROM favorites WHERE favorite_id = ?", (favorite_id,))
+            if sess:
+                row_fav = conn.execute(
+                    "SELECT user_id FROM favorites WHERE favorite_id = ?",
+                    (favorite_id,),
+                ).fetchone()
+                if row_fav and str(row_fav["user_id"]) != str(sess["user"]["id"]):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Akses Ditolak: Tidak dapat menghapus lagu favorit milik pengguna lain.",
+                    )
+                conn.execute(
+                    "DELETE FROM favorites WHERE favorite_id = ? AND user_id = ?",
+                    (favorite_id, sess["user"]["id"]),
+                )
+            else:
+                conn.execute("DELETE FROM favorites WHERE favorite_id = ?", (favorite_id,))
         return {"ok": True}
 
     @app.get("/api/guilds/{guild_id}/playlists")
-    async def api_get_playlists(guild_id: str):
+    async def api_get_playlists(guild_id: str, request: Request):
+        _require_guild_session(request, guild_id=guild_id)
         with db_manager.transaction() as conn:
             pls = conn.execute("SELECT * FROM playlists WHERE guild_id = ? ORDER BY created_at DESC", (guild_id,)).fetchall()
             result = []
@@ -3045,10 +3127,10 @@ def create_fastapi_app():
 
     @app.post("/api/guilds/{guild_id}/playlists/save-queue")
     async def api_save_queue_playlist(guild_id: str, request: Request):
+        sess = _require_guild_session(request, guild_id=guild_id)
         body = await request.json()
-        sess = _extract_session(request)
-        owner_id = sess["user"]["id"] if sess else str(body.get("owner_user_id") or settings.owner_discord_id)
-        owner_name = sess["user"]["name"] if sess else str(body.get("owner_username") or "Aetheriaaa")
+        owner_id = sess["user"]["id"] if sess else str(body.get("owner_user_id") or "guest")
+        owner_name = sess["user"]["name"] if sess else str(body.get("owner_username") or "Member")
         st = queue_service.get_state(guild_id)
         tracks = []
         if st.current_track:
@@ -3104,10 +3186,10 @@ def create_fastapi_app():
         request: Request,
         _rl: None = Depends(rate_limit_dependency),
     ):
+        sess = _require_guild_session(request, guild_id=guild_id)
         body = await request.json()
-        sess = _extract_session(request)
-        owner_id = sess["user"]["id"] if sess else str(body.get("owner_user_id") or settings.owner_discord_id)
-        owner_name = sess["user"]["name"] if sess else str(body.get("owner_username") or "Aetheriaaa")
+        owner_id = sess["user"]["id"] if sess else str(body.get("owner_user_id") or "guest")
+        owner_name = sess["user"]["name"] if sess else str(body.get("owner_username") or "Member")
         spotify_url = str(body.get("spotify_url") or body.get("url") or "").strip()
         custom_name = str(body.get("name") or "").strip()
         play_immediately = bool(body.get("play_immediately") or body.get("queue_now") or True)
@@ -3198,9 +3280,9 @@ def create_fastapi_app():
 
     @app.post("/api/guilds/{guild_id}/playlists/{playlist_id}/play")
     async def api_play_playlist(guild_id: str, playlist_id: str, request: Request):
-        sess = _extract_session(request)
-        req_id = sess["user"]["id"] if sess else settings.owner_discord_id
-        req_name = sess["user"]["name"] if sess else "Aetheriaaa"
+        sess = _require_guild_session(request, guild_id=guild_id)
+        req_id = sess["user"]["id"] if sess else "guest"
+        req_name = sess["user"]["name"] if sess else "Member"
         with db_manager.transaction() as conn:
             items = conn.execute(
                 "SELECT * FROM playlist_items WHERE playlist_id = ? ORDER BY position ASC",
@@ -3224,8 +3306,16 @@ def create_fastapi_app():
         return {"ok": True, "state": _serialize_music_state(guild_id)}
 
     @app.delete("/api/guilds/{guild_id}/playlists/{playlist_id}")
-    async def api_delete_playlist(guild_id: str, playlist_id: str):
+    async def api_delete_playlist(guild_id: str, playlist_id: str, request: Request):
+        sess = _require_guild_session(request, guild_id=guild_id)
         with db_manager.transaction() as conn:
+            if sess and not _is_user_guild_admin(request, sess, guild_id):
+                row_pl = conn.execute(
+                    "SELECT owner_user_id FROM playlists WHERE playlist_id = ? AND guild_id = ?",
+                    (playlist_id, guild_id),
+                ).fetchone()
+                if row_pl and str(row_pl["owner_user_id"]) != str(sess["user"]["id"]):
+                    raise HTTPException(status_code=403, detail="Hanya pembuat playlist atau Admin Server yang dapat menghapus playlist ini.")
             conn.execute("DELETE FROM playlists WHERE playlist_id = ? AND guild_id = ?", (playlist_id, guild_id))
         return {"ok": True}
 
@@ -3233,7 +3323,8 @@ def create_fastapi_app():
     # Academy Tasks, Modules & RPG Endpoints
     # =========================================================================
     @app.get("/api/guilds/{guild_id}/tasks")
-    async def api_get_tasks(guild_id: str):
+    async def api_get_tasks(guild_id: str, request: Request):
+        _require_guild_session(request, guild_id=guild_id)
         tasks = [asdict(t) for t in academy_service.list_tasks(guild_id, include_completed=True)]
         with db_manager.transaction() as conn:
             atts = conn.execute("SELECT * FROM task_attachments WHERE guild_id = ?", (guild_id,)).fetchall()
@@ -3252,7 +3343,7 @@ def create_fastapi_app():
         body: TaskCreateRequest,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
+        sess = _require_guild_session(request, guild_id=guild_id)
         creator = sess["user"]["name"] if sess else body.created_by
 
         audit_log("task_create", sess["user"]["id"] if sess else creator, guild_id, f"title={body.title}")
@@ -3276,7 +3367,7 @@ def create_fastapi_app():
         body: TaskPatchRequest,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
+        sess = _require_guild_session(request, guild_id=guild_id)
         actor_name = sess["user"]["name"] if sess else body.actor_name
 
         audit_log("task_patch", sess["user"]["id"] if sess else actor_name, guild_id, f"task_id={task_id}, completed={body.is_completed}")
@@ -3296,10 +3387,16 @@ def create_fastapi_app():
         request: Request,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
-        actor_name = sess["user"]["name"] if sess else "Aetheriaaa"
+        _require_guild_session(request)
+        with db_manager.transaction() as conn:
+            t_row = conn.execute("SELECT guild_id FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+        if not t_row:
+            raise HTTPException(status_code=404, detail="Tugas tidak ditemukan.")
+        task_gid = str(t_row["guild_id"])
+        sess = _require_guild_session(request, guild_id=task_gid)
+        actor_name = sess["user"]["name"] if sess else "Member"
 
-        audit_log("task_toggle", sess["user"]["id"] if sess else actor_name, "", f"task_id={task_id}")
+        audit_log("task_toggle", sess["user"]["id"] if sess else actor_name, task_gid, f"task_id={task_id}")
 
         updated = academy_service.toggle_task(task_id=task_id, actor_name=actor_name)
         if not updated:
@@ -3313,7 +3410,7 @@ def create_fastapi_app():
         request: Request,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
+        sess = _require_guild_session(request, guild_id=guild_id)
         audit_log("task_delete", sess["user"]["id"] if sess else "user", guild_id, f"task_id={task_id}")
         academy_service.delete_task(guild_id, task_id)
         return {"ok": True}
@@ -3324,14 +3421,21 @@ def create_fastapi_app():
         request: Request,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
-        audit_log("task_delete", sess["user"]["id"] if sess else "user", "", f"task_id={task_id}")
-        academy_service.delete_task("", task_id)
+        _require_guild_session(request)
+        with db_manager.transaction() as conn:
+            t_row = conn.execute("SELECT guild_id FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+        if not t_row:
+            raise HTTPException(status_code=404, detail="Tugas tidak ditemukan.")
+        task_gid = str(t_row["guild_id"])
+        sess = _require_guild_session(request, guild_id=task_gid)
+        audit_log("task_delete", sess["user"]["id"] if sess else "user", task_gid, f"task_id={task_id}")
+        academy_service.delete_task(task_gid, task_id)
         return {"ok": True}
 
     @app.post("/api/guilds/{guild_id}/tasks/sync-ics")
     @app.post("/api/guilds/{guild_id}/tasks/sync-moodle")
     async def api_sync_moodle(guild_id: str, request: Request):
+        _require_guild_session(request, guild_id=guild_id)
         try:
             body = await request.json()
         except Exception:
@@ -3362,8 +3466,8 @@ def create_fastapi_app():
         body: ModuleUploadRequest,
         _rl: None = Depends(rate_limit_dependency),
     ):
-        sess = _extract_session(request)
-        uploader = sess["user"]["name"] if sess else "Aetheriaaa"
+        sess = _require_guild_session(request, guild_id=guild_id)
+        uploader = sess["user"]["name"] if sess else "Member"
 
         audit_log("module_upload", sess["user"]["id"] if sess else uploader, guild_id, f"filename={body.filename}, size={body.size_bytes}")
 
@@ -3460,6 +3564,7 @@ def create_fastapi_app():
 
     @app.get("/api/modules/{attachment_id}/download")
     async def api_download_module(attachment_id: str, request: Request):
+        _require_guild_session(request)
         with db_manager.transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM task_attachments WHERE attachment_id = ?",
@@ -3470,6 +3575,7 @@ def create_fastapi_app():
             raise HTTPException(status_code=404, detail="Modul tidak ditemukan.")
 
         row_data = dict(row)
+        _require_guild_session(request, guild_id=str(row_data.get("guild_id") or ""))
         stored_name = Path(str(row_data.get("stored_filename") or f"{attachment_id}.pdf")).name
         orig_name = str(row_data.get("original_filename") or stored_name or "modul.pdf")
         mime_type = str(row_data.get("mime_type") or "application/pdf")
@@ -3508,7 +3614,8 @@ def create_fastapi_app():
         )
 
     @app.get("/api/guilds/{guild_id}/rpg")
-    async def api_guild_rpg(guild_id: str):
+    async def api_guild_rpg(guild_id: str, request: Request):
+        _require_guild_session(request, guild_id=guild_id)
         return {
             "leaderboard": leveling_service.get_leaderboard(guild_id, limit=15),
             "afk_list": leveling_service.list_afk(guild_id),
@@ -3521,14 +3628,13 @@ def create_fastapi_app():
         _rl: None = Depends(rate_limit_dependency),
     ):
         sess = _extract_session(request)
-        if not sess or not (
-            str(sess["user"].get("id") or "") == str(settings.owner_discord_id or "").strip()
-            or _is_user_guild_admin(request, sess, guild_id)
-        ):
+        if not sess:
+            return JSONResponse(status_code=401, content={"error": "Autentikasi diperlukan. Silakan login melalui Discord."})
+        if not _is_user_guild_admin(request, sess, guild_id):
             return JSONResponse(
                 status_code=403,
                 content={
-                    "error": "Akses Ditolak: Fitur Uji Aktivitas & Simulasi EXP hanya dapat diakses oleh Bot Owner atau Administrator Server Discord."
+                    "error": "Akses Ditolak: Fitur Uji Aktivitas & Simulasi EXP hanya dapat diakses oleh Administrator Server Discord."
                 },
             )
 
@@ -3578,10 +3684,10 @@ def create_fastapi_app():
         request: Request,
         _rl: None = Depends(rate_limit_dependency),
     ):
+        sess = _require_guild_session(request, guild_id=guild_id)
         body = await request.json()
-        sess = _extract_session(request)
-        uid = sess["user"]["id"] if sess else str(body.get("user_id") or settings.owner_discord_id)
-        uname = sess["user"]["name"] if sess else str(body.get("username") or "Aetheriaaa")
+        uid = sess["user"]["id"] if sess else str(body.get("user_id") or "guest")
+        uname = sess["user"]["name"] if sess else str(body.get("username") or "Member")
         reason = str(body.get("reason", "Sedang AFK"))[:200]
 
         audit_log("afk_set", uid, guild_id, f"reason={reason}")
@@ -3615,8 +3721,8 @@ def create_fastapi_app():
     # =========================================================================
     @app.get("/api/admin/metrics")
     async def api_admin_metrics(request: Request, guild_id: str = Query("")):
-        _verify_owner_or_admin(request, guild_id)
-        return get_system_metrics(settings.owner_discord_id)
+        sess = _verify_owner_or_admin(request, guild_id)
+        return get_system_metrics(sess["user"]["id"])
 
     @app.post("/api/admin/backup")
     async def api_admin_backup(request: Request, guild_id: str = Query("")):
@@ -3654,7 +3760,15 @@ def create_fastapi_app():
         return get_crypto_config()
 
     @app.post("/api/crypto/generate-key")
-    async def api_crypto_generate_key(body: CryptoGenerateKeyRequest):
+    async def api_crypto_generate_key(
+        request: Request,
+        body: CryptoGenerateKeyRequest,
+        _rl: None = Depends(rate_limit_dependency),
+    ):
+        if (body.algorithm or "").strip().lower() == "rsa_oaep":
+            client_host = request.client.host if getattr(request, "client", None) else "unknown"
+            if not rsa_keygen_rate_limiter.allow(f"rsa:{client_host}"):
+                raise HTTPException(status_code=429, detail="Terlalu banyak permintaan RSA keygen. Coba lagi sebentar.")
         try:
             key = generate_key_for_algorithm(body.algorithm, body.options)
         except ValueError as e:
@@ -3662,7 +3776,26 @@ def create_fastapi_app():
         return {"algorithm": body.algorithm, "key": key}
 
     @app.post("/api/crypto/execute")
-    async def api_crypto_execute(body: CryptoExecuteRequest):
+    async def api_crypto_execute(
+        body: CryptoExecuteRequest,
+        _rl: None = Depends(rate_limit_dependency),
+    ):
+        if len(body.text) > CRYPTO_MAX_TEXT_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Teks input terlalu panjang (maksimal {CRYPTO_MAX_TEXT_CHARS} karakter).",
+            )
+        if len(body.stages) > CRYPTO_MAX_STAGES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Jumlah tahap melebihi batas maksimal ({CRYPTO_MAX_STAGES} tahap).",
+            )
+        for s in body.stages:
+            if len(s.key or "") > CRYPTO_MAX_KEY_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Panjang kunci melebihi batas maksimal ({CRYPTO_MAX_KEY_CHARS} karakter).",
+                )
         stages = [
             PipelineStage(algorithm=s.algorithm, key=s.key, options=dict(s.options or {}))
             for s in body.stages
@@ -3716,7 +3849,7 @@ def create_fastapi_app():
         if (
             full_path
             and full_path not in ("404.html", "index.html", "home.html", "commands.html", "crypto.html")
-            and str(candidate).startswith(str(STATIC_DIR.resolve()))
+            and candidate.is_relative_to(STATIC_DIR.resolve())
             and candidate.is_file()
         ):
             return FileResponse(str(candidate), headers=no_cache_headers)

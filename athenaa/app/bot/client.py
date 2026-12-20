@@ -1363,7 +1363,7 @@ def build_discord_bot(
                         is_local_file = False
 
                     if is_local_file:
-                        before_opts = "-thread_queue_size 1024 -probesize 64k -analyzeduration 500000 -nostdin"
+                        before_opts = "-thread_queue_size 2048 -probesize 256k -analyzeduration 1000000 -nostdin"
                         if seek_seconds > 0 and track.source_type != "radio":
                             before_opts = f"-ss {int(seek_seconds)} {before_opts}"
                     else:
@@ -1399,7 +1399,7 @@ def build_discord_bot(
                         af_parts.append(filter_map[active_filter])
                     af_parts.append("aresample=async=1:min_hard_comp=0.100000:first_pts=0")
                     filter_chain = ",".join(af_parts)
-                    buf_sz = "512k" if is_local_file else "1024k"
+                    buf_sz = "1024k"
                     options = (
                         f'-vn -compression_level 2 -frame_duration 20 -vbr on '
                         f'-application audio -threads 1 -bufsize {buf_sz} -filter:a "{filter_chain}"'
@@ -1714,8 +1714,12 @@ def build_discord_bot(
             is_member_admin = bool(
                 getattr(perms_author, "administrator", False)
                 or getattr(perms_author, "manage_messages", False)
-                or user_id == str(settings.owner_discord_id or "")
             )
+            is_music_admin = bool(
+                getattr(perms_author, "administrator", False)
+                or getattr(perms_author, "manage_guild", False)
+            )
+            author_roles = [str(r.id) for r in getattr(message.author, "roles", [])]
             guild_cfg = self._get_guild_full_settings(guild_id)
 
             # A. Evaluasi AutoMod & Chat Sensor lebih dulu (tidak bisa di-bypass dengan mention @Athena!)
@@ -1812,13 +1816,20 @@ def build_discord_bot(
                     # 3. Perintah Autoplay ON/OFF via Mention
                     if intent_type == "cmd_autoplay":
                         turn_on = extracted_query == "on"
-                        queue_service.control_playback(
-                            guild_id=guild_id,
-                            action="autoplay",
-                            value=turn_on,
-                            actor_id=user_id,
-                            is_admin=True,
-                        )
+                        try:
+                            queue_service.control_playback(
+                                guild_id=guild_id,
+                                action="autoplay",
+                                value=turn_on,
+                                actor_id=user_id,
+                                user_roles=author_roles,
+                                is_admin=is_music_admin,
+                                is_owner=False,
+                                dj_role_id=settings.dj_role_id,
+                            )
+                        except PermissionError as exc_p:
+                            await message.reply(f"⛔ {exc_p}")
+                            continue
                         if turn_on:
                             self._schedule_prefetch(guild_id)
                         asyncio.create_task(self._notify_web(guild_id))
@@ -1832,13 +1843,20 @@ def build_discord_bot(
                     # 4. Perintah Mode 24/7 via Mention
                     if intent_type == "cmd_247":
                         turn_on = extracted_query == "on"
-                        queue_service.control_playback(
-                            guild_id=guild_id,
-                            action="mode_247",
-                            value=turn_on,
-                            actor_id=user_id,
-                            is_admin=True,
-                        )
+                        try:
+                            queue_service.control_playback(
+                                guild_id=guild_id,
+                                action="mode_247",
+                                value=turn_on,
+                                actor_id=user_id,
+                                user_roles=author_roles,
+                                is_admin=is_music_admin,
+                                is_owner=False,
+                                dj_role_id=settings.dj_role_id,
+                            )
+                        except PermissionError as exc_p:
+                            await message.reply(f"⛔ {exc_p}")
+                            continue
                         asyncio.create_task(self._notify_web(guild_id))
                         await message.reply(
                             f"Siap kak~ Mode **24/7 Standby Voice** udah aku **{'aktifkan' if turn_on else 'nonaktifkan'}** yaa."
@@ -1869,6 +1887,19 @@ def build_discord_bot(
                     if intent_type == "cmd_skip":
                         skip_n = max(1, min(10, int(extracted_query) if str(extracted_query).isdigit() else 1))
                         st_sk = queue_service.get_state(guild_id)
+                        ok_hl, reason_hl = check_host_lock_permission(
+                            user_id=user_id,
+                            user_roles=author_roles,
+                            is_admin=is_music_admin,
+                            session_host_id=st_sk.host_user_id,
+                            action="skip",
+                            target_item_requester_id=st_sk.current_track.requester_id if st_sk.current_track else None,
+                            is_owner=False,
+                            dj_role_id=settings.dj_role_id,
+                        )
+                        if not ok_hl:
+                            await message.reply(f"⛔ {reason_hl}")
+                            continue
                         for _ in range(max(0, skip_n - 1)):
                             if st_sk.queue:
                                 st_sk.queue.pop(0)
@@ -1904,6 +1935,18 @@ def build_discord_bot(
                     if intent_type == "cmd_skipto":
                         pos_s = max(1, int(extracted_query) if str(extracted_query).isdigit() else 1)
                         st_st = queue_service.get_state(guild_id)
+                        ok_hl, reason_hl = check_host_lock_permission(
+                            user_id=user_id,
+                            user_roles=author_roles,
+                            is_admin=is_music_admin,
+                            session_host_id=st_st.host_user_id,
+                            action="skipto",
+                            is_owner=False,
+                            dj_role_id=settings.dj_role_id,
+                        )
+                        if not ok_hl:
+                            await message.reply(f"⛔ {reason_hl}")
+                            continue
                         if pos_s > len(st_st.queue):
                             await message.reply(f"Di antrean cuma ada **{len(st_st.queue)} lagu** nih bos, nomor `{pos_s}` kejauhan~")
                             continue
@@ -1918,6 +1961,20 @@ def build_discord_bot(
                         st_rm = queue_service.get_state(guild_id)
                         if pos_r > len(st_rm.queue):
                             await message.reply(f"Nomor `{pos_r}` gak ada di antrean bos, total antrean cuma **{len(st_rm.queue)} lagu**.")
+                            continue
+                        cand_rm = st_rm.queue[pos_r - 1]
+                        ok_hl, reason_hl = check_host_lock_permission(
+                            user_id=user_id,
+                            user_roles=author_roles,
+                            is_admin=is_music_admin,
+                            session_host_id=st_rm.host_user_id,
+                            action="remove_item",
+                            target_item_requester_id=cand_rm.requester_id,
+                            is_owner=False,
+                            dj_role_id=settings.dj_role_id,
+                        )
+                        if not ok_hl:
+                            await message.reply(f"⛔ {reason_hl}")
                             continue
                         removed_tr = st_rm.queue.pop(pos_r - 1)
                         asyncio.create_task(self._notify_web(guild_id))
@@ -1968,7 +2025,19 @@ def build_discord_bot(
                     if intent_type in ("cmd_pause", "cmd_resume", "cmd_stop", "cmd_shuffle"):
                         act_map = {"cmd_pause": "pause", "cmd_resume": "resume", "cmd_stop": "stop", "cmd_shuffle": "shuffle"}
                         act = act_map[intent_type]
-                        queue_service.control_playback(guild_id=guild_id, action=act, actor_id=user_id, is_admin=True)
+                        try:
+                            queue_service.control_playback(
+                                guild_id=guild_id,
+                                action=act,
+                                actor_id=user_id,
+                                user_roles=author_roles,
+                                is_admin=is_music_admin,
+                                is_owner=False,
+                                dj_role_id=settings.dj_role_id,
+                            )
+                        except PermissionError as exc_p:
+                            await message.reply(f"⛔ {exc_p}")
+                            continue
                         await self.apply_web_control(guild_id, act)
                         msg_map = {
                             "pause": "Lagunya udah aku jeda dulu yaa kak~ ⏸️",
@@ -1980,8 +2049,28 @@ def build_discord_bot(
                         continue
                     if intent_type == "cmd_leave":
                         st_l = queue_service.get_state(guild_id)
+                        ok_hl, reason_hl = check_host_lock_permission(
+                            user_id=user_id,
+                            user_roles=author_roles,
+                            is_admin=is_music_admin,
+                            session_host_id=st_l.host_user_id,
+                            action="stop",
+                            is_owner=False,
+                            dj_role_id=settings.dj_role_id,
+                        )
+                        if not ok_hl:
+                            await message.reply(f"⛔ {reason_hl}")
+                            continue
                         st_l.mode_247 = False
-                        queue_service.control_playback(guild_id=guild_id, action="stop", actor_id=user_id, is_admin=True)
+                        queue_service.control_playback(
+                            guild_id=guild_id,
+                            action="stop",
+                            actor_id=user_id,
+                            user_roles=author_roles,
+                            is_admin=is_music_admin,
+                            is_owner=False,
+                            dj_role_id=settings.dj_role_id,
+                        )
                         if message.guild.voice_client:
                             try:
                                 await message.guild.voice_client.disconnect(force=True)
@@ -1992,6 +2081,18 @@ def build_discord_bot(
                         continue
                     if intent_type == "cmd_filter":
                         st_f = queue_service.get_state(guild_id)
+                        ok_hl, reason_hl = check_host_lock_permission(
+                            user_id=user_id,
+                            user_roles=author_roles,
+                            is_admin=is_music_admin,
+                            session_host_id=st_f.host_user_id,
+                            action="filter",
+                            is_owner=False,
+                            dj_role_id=settings.dj_role_id,
+                        )
+                        if not ok_hl:
+                            await message.reply(f"⛔ {reason_hl}")
+                            continue
                         st_f.audio_filter = extracted_query
                         if st_f.current_track and (st_f.is_playing or st_f.is_paused):
                             asyncio.create_task(
@@ -2018,18 +2119,57 @@ def build_discord_bot(
                             vol_v = max(1, min(100, int(st_vc_vol.volume or 80) + int(extracted_query)))
                         else:
                             vol_v = max(1, min(100, int(extracted_query) if str(extracted_query).isdigit() else 80))
-                        queue_service.control_playback(guild_id=guild_id, action="volume", value=vol_v, actor_id=user_id, is_admin=True)
+                        try:
+                            queue_service.control_playback(
+                                guild_id=guild_id,
+                                action="volume",
+                                value=vol_v,
+                                actor_id=user_id,
+                                user_roles=author_roles,
+                                is_admin=is_music_admin,
+                                is_owner=False,
+                                dj_role_id=settings.dj_role_id,
+                            )
+                        except PermissionError as exc_p:
+                            await message.reply(f"⛔ {exc_p}")
+                            continue
                         await self.apply_web_control(guild_id, "volume", vol_v)
                         await message.reply(f"Oke boskyuu, volume suara udah ku atur ke **{vol_v}%** yaa~ 🔊")
                         continue
                     if intent_type == "cmd_loop":
-                        queue_service.control_playback(guild_id=guild_id, action="loop", value=extracted_query, actor_id=user_id, is_admin=True)
+                        try:
+                            queue_service.control_playback(
+                                guild_id=guild_id,
+                                action="loop",
+                                value=extracted_query,
+                                actor_id=user_id,
+                                user_roles=author_roles,
+                                is_admin=is_music_admin,
+                                is_owner=False,
+                                dj_role_id=settings.dj_role_id,
+                            )
+                        except PermissionError as exc_p:
+                            await message.reply(f"⛔ {exc_p}")
+                            continue
                         await self._notify_web(guild_id)
                         await message.reply(f"Siap, mode loop sekarang udah ku ganti ke **{extracted_query.upper()}** yaa~ 🔁")
                         continue
                     if intent_type == "cmd_replay":
                         st_rp = queue_service.get_state(guild_id)
                         if st_rp.current_track:
+                            ok_hl, reason_hl = check_host_lock_permission(
+                                user_id=user_id,
+                                user_roles=author_roles,
+                                is_admin=is_music_admin,
+                                session_host_id=st_rp.host_user_id,
+                                action="replay",
+                                target_item_requester_id=st_rp.current_track.requester_id,
+                                is_owner=False,
+                                dj_role_id=settings.dj_role_id,
+                            )
+                            if not ok_hl:
+                                await message.reply(f"⛔ {reason_hl}")
+                                continue
                             st_rp.position_sec = 0
                             asyncio.create_task(self.start_or_sync_voice_playback(guild_id, user_id, seek_seconds=0, force_restart=True))
                             await message.reply(f"Oke boskyuu, lagu **{st_rp.current_track.title}** ku puter ulang dari awal yaa~ 🔄")
@@ -2038,6 +2178,18 @@ def build_discord_bot(
                         continue
                     if intent_type == "cmd_clear":
                         st_cl = queue_service.get_state(guild_id)
+                        ok_hl, reason_hl = check_host_lock_permission(
+                            user_id=user_id,
+                            user_roles=author_roles,
+                            is_admin=is_music_admin,
+                            session_host_id=st_cl.host_user_id,
+                            action="clear",
+                            is_owner=False,
+                            dj_role_id=settings.dj_role_id,
+                        )
+                        if not ok_hl:
+                            await message.reply(f"⛔ {reason_hl}")
+                            continue
                         st_cl.queue.clear()
                         asyncio.create_task(self._notify_web(guild_id))
                         await message.reply("Siap bos, seluruh daftar antrean udah ku bersihin yaa~ 🧹")
@@ -2052,16 +2204,19 @@ def build_discord_bot(
                         await message.reply(f"Status aku aman nih~ Ping `{ping_now} ms`, penggunaan RAM `{ram_now} MB` (Low-Memory Mode Aktif).")
                         continue
                     if intent_type == "cmd_ram_clean":
+                        if not is_music_admin:
+                            await message.reply("⛔ Hanya Administrator Server yang dapat menjalankan pembersihan RAM.")
+                            continue
                         r_clean = optimize_process_memory(queue_service)
                         await message.reply(f"RAM udah ku bersihin bos~ Dari `{r_clean['before_mb']} MB` jadi `{r_clean['after_mb']} MB`.")
                         continue
                     if intent_type == "cmd_level":
-                        prof = leveling_service.get_or_create_profile(guild_id, user_id, message.author.name, message.author.display_name)
-                        await message.reply(f"Profil kamu sekarang **Level {prof.level}** dengan **{prof.current_exp} EXP** yaa~ 🏆")
+                        prof = leveling_service.get_profile(guild_id, user_id, message.author.name, message.author.display_name)
+                        await message.reply(f"Profil kamu sekarang **Level {prof['level']}** dengan **{prof['current_exp']}/{prof['max_exp']} EXP** yaa~ 🏆")
                         continue
                     if intent_type == "cmd_leaderboard":
                         top_list = leveling_service.get_leaderboard(guild_id, limit=5)
-                        lb_txt = ", ".join(f"#{i} {p.display_name} (Lv.{p.level})" for i, p in enumerate(top_list, 1)) or "Belum ada data"
+                        lb_txt = ", ".join(f"#{i} {p['display_name']} (Lv.{p['level']})" for i, p in enumerate(top_list, 1)) or "Belum ada data"
                         await message.reply(f"Top 5 Leaderboard server ini: {lb_txt} 🏆")
                         continue
                     if intent_type == "cmd_afk":
@@ -2459,7 +2614,7 @@ def build_discord_bot(
     def _member_context(interaction: discord.Interaction):
         user = interaction.user
         uid = str(user.id)
-        is_admin = uid == str(settings.owner_discord_id or "")
+        is_admin = False
         roles: List[str] = []
         if isinstance(user, discord.Member):
             roles = [str(r.id) for r in user.roles]
@@ -2467,6 +2622,32 @@ def build_discord_bot(
             if getattr(perms, "administrator", False) or getattr(perms, "manage_guild", False):
                 is_admin = True
         return uid, user.display_name, roles, is_admin
+
+    async def _ensure_slash_host_lock(
+        interaction: discord.Interaction,
+        guild_id: str,
+        action: str,
+        target_requester_id: Optional[str] = None,
+    ) -> bool:
+        uid, _, roles, is_admin = _member_context(interaction)
+        st = queue_service.get_state(guild_id)
+        allowed, reason = check_host_lock_permission(
+            user_id=uid,
+            user_roles=roles,
+            is_admin=is_admin,
+            session_host_id=st.host_user_id,
+            action=action,
+            target_item_requester_id=target_requester_id,
+            is_owner=False,
+            dj_role_id=settings.dj_role_id,
+        )
+        if not allowed:
+            await interaction.response.send_message(
+                embed=_make_embed(title="🔒 Akses Ditolak", description=reason, color=0xEF4444),
+                ephemeral=True,
+            )
+            return False
+        return True
 
     # =========================================================================
     # Modern Interactive Music Player Embed & Control View
@@ -2673,7 +2854,7 @@ def build_discord_bot(
                     actor_id=uid_btn,
                     user_roles=roles_btn,
                     is_admin=is_adm_btn,
-                    is_owner=(uid_btn == str(settings.owner_discord_id or "")),
+                    is_owner=False,
                     dj_role_id=settings.dj_role_id,
                 )
             except PermissionError as exc_p:
@@ -2690,13 +2871,21 @@ def build_discord_bot(
             if not st.current_track and not st.queue:
                 await interaction.response.send_message("📭 Antrean musik sedang kosong.", ephemeral=True)
                 return
+            uid_btn, _, roles_btn, is_adm_btn = _member_context(interaction)
+            try:
+                queue_service.control_playback(
+                    guild_id=self.guild_id,
+                    action="skip",
+                    actor_id=uid_btn,
+                    user_roles=roles_btn,
+                    is_admin=is_adm_btn,
+                    is_owner=False,
+                    dj_role_id=settings.dj_role_id,
+                )
+            except PermissionError as exc_p:
+                await interaction.response.send_message(f"⛔ {exc_p}", ephemeral=True)
+                return
             await interaction.response.defer()
-            queue_service.control_playback(
-                guild_id=self.guild_id,
-                action="skip",
-                actor_id=str(interaction.user.id),
-                is_admin=True,
-            )
             await bot.apply_web_control(self.guild_id, "skip")
             st_after = queue_service.get_state(self.guild_id)
             if st_after.current_track:
@@ -2721,13 +2910,21 @@ def build_discord_bot(
                     pass
 
         async def _on_stop(self, interaction: discord.Interaction) -> None:
+            uid_btn, _, roles_btn, is_adm_btn = _member_context(interaction)
+            try:
+                queue_service.control_playback(
+                    guild_id=self.guild_id,
+                    action="stop",
+                    actor_id=uid_btn,
+                    user_roles=roles_btn,
+                    is_admin=is_adm_btn,
+                    is_owner=False,
+                    dj_role_id=settings.dj_role_id,
+                )
+            except PermissionError as exc_p:
+                await interaction.response.send_message(f"⛔ {exc_p}", ephemeral=True)
+                return
             await interaction.response.defer()
-            queue_service.control_playback(
-                guild_id=self.guild_id,
-                action="stop",
-                actor_id=str(interaction.user.id),
-                is_admin=True,
-            )
             await bot.apply_web_control(self.guild_id, "stop")
             await _cancel_and_delete_now_playing(self.guild_id, interaction.message)
             try:
@@ -2742,13 +2939,21 @@ def build_discord_bot(
             st = queue_service.get_state(self.guild_id)
             cycle = {"off": "queue", "queue": "one", "one": "off"}
             next_mode = cycle.get(st.loop_mode, "off")
-            queue_service.control_playback(
-                guild_id=self.guild_id,
-                action="loop",
-                actor_id=str(interaction.user.id),
-                is_admin=True,
-                value=next_mode,
-            )
+            uid_btn, _, roles_btn, is_adm_btn = _member_context(interaction)
+            try:
+                queue_service.control_playback(
+                    guild_id=self.guild_id,
+                    action="loop",
+                    actor_id=uid_btn,
+                    user_roles=roles_btn,
+                    is_admin=is_adm_btn,
+                    is_owner=False,
+                    dj_role_id=settings.dj_role_id,
+                    value=next_mode,
+                )
+            except PermissionError as exc_p:
+                await interaction.response.send_message(f"⛔ {exc_p}", ephemeral=True)
+                return
             await bot._notify_web(self.guild_id)
             await interaction.response.edit_message(
                 embed=_build_now_playing_embed(self.guild_id),
@@ -2763,12 +2968,20 @@ def build_discord_bot(
                     ephemeral=True,
                 )
                 return
-            queue_service.control_playback(
-                guild_id=self.guild_id,
-                action="shuffle",
-                actor_id=str(interaction.user.id),
-                is_admin=True,
-            )
+            uid_btn, _, roles_btn, is_adm_btn = _member_context(interaction)
+            try:
+                queue_service.control_playback(
+                    guild_id=self.guild_id,
+                    action="shuffle",
+                    actor_id=uid_btn,
+                    user_roles=roles_btn,
+                    is_admin=is_adm_btn,
+                    is_owner=False,
+                    dj_role_id=settings.dj_role_id,
+                )
+            except PermissionError as exc_p:
+                await interaction.response.send_message(f"⛔ {exc_p}", ephemeral=True)
+                return
             await bot._notify_web(self.guild_id)
             await interaction.response.edit_message(
                 embed=_build_now_playing_embed(self.guild_id),
@@ -2778,13 +2991,21 @@ def build_discord_bot(
         async def _on_vol_down(self, interaction: discord.Interaction) -> None:
             st = queue_service.get_state(self.guild_id)
             new_vol = max(10, st.volume - 10)
-            queue_service.control_playback(
-                guild_id=self.guild_id,
-                action="volume",
-                actor_id=str(interaction.user.id),
-                is_admin=True,
-                value=new_vol,
-            )
+            uid_btn, _, roles_btn, is_adm_btn = _member_context(interaction)
+            try:
+                queue_service.control_playback(
+                    guild_id=self.guild_id,
+                    action="volume",
+                    actor_id=uid_btn,
+                    user_roles=roles_btn,
+                    is_admin=is_adm_btn,
+                    is_owner=False,
+                    dj_role_id=settings.dj_role_id,
+                    value=new_vol,
+                )
+            except PermissionError as exc_p:
+                await interaction.response.send_message(f"⛔ {exc_p}", ephemeral=True)
+                return
             await bot.apply_web_control(self.guild_id, "volume", new_vol)
             await interaction.response.edit_message(
                 embed=_build_now_playing_embed(self.guild_id),
@@ -2794,13 +3015,21 @@ def build_discord_bot(
         async def _on_vol_up(self, interaction: discord.Interaction) -> None:
             st = queue_service.get_state(self.guild_id)
             new_vol = min(100, st.volume + 10)
-            queue_service.control_playback(
-                guild_id=self.guild_id,
-                action="volume",
-                actor_id=str(interaction.user.id),
-                is_admin=True,
-                value=new_vol,
-            )
+            uid_btn, _, roles_btn, is_adm_btn = _member_context(interaction)
+            try:
+                queue_service.control_playback(
+                    guild_id=self.guild_id,
+                    action="volume",
+                    actor_id=uid_btn,
+                    user_roles=roles_btn,
+                    is_admin=is_adm_btn,
+                    is_owner=False,
+                    dj_role_id=settings.dj_role_id,
+                    value=new_vol,
+                )
+            except PermissionError as exc_p:
+                await interaction.response.send_message(f"⛔ {exc_p}", ephemeral=True)
+                return
             await bot.apply_web_control(self.guild_id, "volume", new_vol)
             await interaction.response.edit_message(
                 embed=_build_now_playing_embed(self.guild_id),
@@ -3442,6 +3671,8 @@ def build_discord_bot(
     @bot.tree.command(name="autoplay", description="Aktifkan/nonaktifkan pemutaran lagu lanjutan otomatis saat antrean habis")
     async def cmd_autoplay(interaction: discord.Interaction, aktif: bool) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "autoplay"):
+            return
         st = queue_service.get_state(guild_id)
         st.autoplay = bool(aktif)
         await bot._notify_web(guild_id)
@@ -3456,6 +3687,8 @@ def build_discord_bot(
     @bot.tree.command(name="247", description="Pertahankan koneksi bot di voice channel selama 24/7")
     async def cmd_247(interaction: discord.Interaction, aktif: bool) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "mode_247"):
+            return
         st = queue_service.get_state(guild_id)
         st.mode_247 = bool(aktif)
         if aktif:
@@ -3519,6 +3752,8 @@ def build_discord_bot(
             is_admin=is_admin,
             session_host_id=st.host_user_id,
             action="stop",
+            is_owner=False,
+            dj_role_id=settings.dj_role_id,
         )
         if not allowed:
             await interaction.response.send_message(
@@ -3533,7 +3768,9 @@ def build_discord_bot(
             action="stop",
             actor_id=uid,
             user_roles=roles,
-            is_admin=True,
+            is_admin=is_admin,
+            is_owner=False,
+            dj_role_id=settings.dj_role_id,
         )
         bot._playback_gen[guild_id] = bot._playback_gen.get(guild_id, 0) + 1
         bot._active_vc_track_id.pop(guild_id, None)
@@ -3639,12 +3876,12 @@ def build_discord_bot(
 
         if file_modul is not None:
             if getattr(file_modul, 'size', 0) > 15 * 1024 * 1024:
-                await interaction.response.send_message('⛔ Ukuran file modul melebihi batas maksimal 15 MB.', ephemeral=True)
+                await interaction.followup.send('⛔ Ukuran file modul melebihi batas maksimal 15 MB.', ephemeral=True)
                 return
             raw_bytes = await file_modul.read()
             ok, err_msg, stored_name = sanitize_and_validate_attachment(
                 file_modul.filename,
-                raw_bytes[:64] if raw_bytes else b"",
+                raw_bytes or b"",
                 max_mb=15,
             )
             if ok and len(raw_bytes) <= 15 * 1024 * 1024:
@@ -4505,6 +4742,8 @@ def build_discord_bot(
     ])
     async def cmd_filter(interaction: discord.Interaction, preset: str = "normal") -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "filter"):
+            return
         uid, _, _, _ = _member_context(interaction)
         st = queue_service.get_state(guild_id)
         chosen = (preset or "normal").lower().strip()
@@ -4547,6 +4786,8 @@ def build_discord_bot(
         guild_id = str(interaction.guild_id or settings.main_guild_id)
         uid, _, _, _ = _member_context(interaction)
         st = queue_service.get_state(guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "seek", st.current_track.requester_id if st.current_track else None):
+            return
         if not st.current_track or (not st.is_playing and not st.is_paused):
             await interaction.response.send_message(
                 embed=_make_embed(
@@ -4605,6 +4846,8 @@ def build_discord_bot(
         guild_id = str(interaction.guild_id or settings.main_guild_id)
         uid, _, _, _ = _member_context(interaction)
         st = queue_service.get_state(guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "replay", st.current_track.requester_id if st.current_track else None):
+            return
         if not st.current_track:
             await interaction.response.send_message(
                 embed=_make_embed(title="⚠️ Tidak Ada Lagu Aktif", description="Tidak ada lagu untuk diputar ulang.", color=0xEF4444),
@@ -4628,6 +4871,8 @@ def build_discord_bot(
     @bot.tree.command(name="previous", description="Putar kembali lagu sebelumnya dari riwayat server ini")
     async def cmd_previous(interaction: discord.Interaction) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "previous"):
+            return
         uid, uname, _, _ = _member_context(interaction)
         st = queue_service.get_state(guild_id)
         prev_track = st.last_played_track or (st.recent_tracks[-2] if len(st.recent_tracks) >= 2 else None)
@@ -4666,6 +4911,8 @@ def build_discord_bot(
     @app_commands.describe(posisi="Nomor urut lagu di antrean (lihat /queue)")
     async def cmd_skipto(interaction: discord.Interaction, posisi: int) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "skipto"):
+            return
         uid, _, _, _ = _member_context(interaction)
         st = queue_service.get_state(guild_id)
         if posisi < 1 or posisi > len(st.queue):
@@ -4697,6 +4944,8 @@ def build_discord_bot(
     @app_commands.describe(dari="Nomor urut asal", ke="Nomor urut tujuan")
     async def cmd_move(interaction: discord.Interaction, dari: int, ke: int) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "move"):
+            return
         st = queue_service.get_state(guild_id)
         if dari < 1 or dari > len(st.queue) or ke < 1 or ke > len(st.queue):
             await interaction.response.send_message(
@@ -4721,6 +4970,8 @@ def build_discord_bot(
     @bot.tree.command(name="clear", description="Bersihkan seluruh daftar antrean tanpa menghentikan lagu yang sedang diputar")
     async def cmd_clear(interaction: discord.Interaction) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "clear"):
+            return
         st = queue_service.get_state(guild_id)
         count = len(st.queue)
         st.queue.clear()
@@ -4828,6 +5079,8 @@ def build_discord_bot(
     ])
     async def cmd_sleeptimer(interaction: discord.Interaction, menit: int = 30) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if not await _ensure_slash_host_lock(interaction, guild_id, "sleeptimer"):
+            return
         uid, _, roles, _ = _member_context(interaction)
         old_t = _active_sleep_timers.pop(guild_id, None)
         if old_t and not old_t.done():

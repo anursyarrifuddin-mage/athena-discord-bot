@@ -303,11 +303,14 @@ class GeminiKeyRotator:
 
             for key_idx in ordered_indices:
                 api_key = keys[key_idx]
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
                 req = urllib.request.Request(
                     url,
                     data=payload,
-                    headers={"Content-Type": "application/json"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": api_key,
+                    },
                     method="POST",
                 )
                 try:
@@ -709,7 +712,7 @@ def classify_mention_intent(content: str, bot_id: str) -> Tuple[str, str]:
     ):
         return "cmd_tugas", ""
     if low in ("sync waskita", "/sync_waskita", "sinkron waskita") or "sync waskita" in low or "sinkron waskita" in low:
-        return  ""
+        return "cmd_sync_waskita", ""
     if low in ("level", "/level", "cek level", "rank", "exp") or re.search(
         r"\b(?:level|rank|exp)\s*(?:ku|saya|aku)?\s*(?:berapa|cek)?\b", low
     ):
@@ -719,14 +722,14 @@ def classify_mention_intent(content: str, bot_id: str) -> Tuple[str, str]:
     if low.startswith("afk ") or low in ("afk", "/afk"):
         reason_afk = stripped_cmd[3:].strip() if len(stripped_cmd) > 3 else "Sedang AFK"
         return "cmd_afk", reason_afk or "Sedang AFK"
+    if low in ("ram clean", "/ram_clean", "bersihkan ram", "optimasi ram") or re.search(
+        r"\b(?:bersihkan|bersihin|clean|optimasi)\s+ram\b", low
+    ):
+        return "cmd_ram_clean", ""
     if low in ("stats", "/stats", "status bot", "ping", "cek ram") or re.search(
         r"\b(?:ping|ram|status\s+bot)\s*(?:nya)?\s*(?:berapa|gimana)?\b", low
     ):
         return "cmd_stats", ""
-    if low in ("ram clean", "/ram_clean", "bersihkan ram", "optimasi ram") or re.search(
-        r"\b(?:bersihkan|bersihin|clean|optimasi)\s+ram\b", low
-    ):
-        return  ""
     if low in ("kuis", "/kuis", "main kuis"):
         return "cmd_kuis", ""
     if low in ("mathbattle", "/mathbattle", "hitung cepat"):

@@ -84,8 +84,9 @@ const RpgAndSettingsViewComponent: React.FC<RpgAndSettingsViewProps> = ({
 
   const loadAdminMetrics = async () => {
     if (!isOwner) return;
-    const resp = await fetch(`/api/admin/metrics?is_owner=${isOwner ? 'true' : 'false'}`, {
-      headers: { Authorization: `Bearer ${sessionToken}` },
+    const resp = await fetch(`/api/admin/metrics?guild_id=${encodeURIComponent(guildId)}`, {
+      credentials: 'include',
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
     });
     if (resp.ok) {
       setMetrics(await resp.json());
@@ -432,7 +433,11 @@ const RpgAndSettingsViewComponent: React.FC<RpgAndSettingsViewProps> = ({
               const reasonToSave = afkReason.trim() || 'Sedang AFK';
               const resp = await fetch(`/api/guilds/${guildId}/afk`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+                },
                 body: JSON.stringify({ reason: reasonToSave }),
               });
               if (resp.ok) {
@@ -473,6 +478,8 @@ const RpgAndSettingsViewComponent: React.FC<RpgAndSettingsViewProps> = ({
                     onClick={async () => {
                       await fetch(`/api/guilds/${guildId}/afk/${entry.user_id}`, {
                         method: 'DELETE',
+                        credentials: 'include',
+                        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
                       });
                       onNotify(`Status AFK ${entry.username} telah dicabut.`);
                       onRefreshRpg();
@@ -508,7 +515,11 @@ const RpgAndSettingsViewComponent: React.FC<RpgAndSettingsViewProps> = ({
             e.preventDefault();
             const resp = await fetch(`/api/guilds/${guildId}/settings`, {
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+              },
               body: JSON.stringify({
                 music_channel_id: musicCh,
                 task_channel_id: taskCh,
@@ -645,13 +656,14 @@ const RpgAndSettingsViewComponent: React.FC<RpgAndSettingsViewProps> = ({
                 onClick={async () => {
                   setAdminBusy(true);
                   try {
-                    const resp = await fetch('/api/admin/backup', {
+                    const resp = await fetch(`/api/admin/backup?guild_id=${encodeURIComponent(guildId)}`, {
                       method: 'POST',
+                      credentials: 'include',
                       headers: {
                         'Content-Type': 'application/json',
-                        Authorization: `Bearer ${sessionToken}`,
+                        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
                       },
-                      body: JSON.stringify({ is_owner: true }),
+                      body: JSON.stringify({ guild_id: guildId }),
                     });
                     const data = await resp.json();
                     if (resp.ok) {
@@ -676,13 +688,14 @@ const RpgAndSettingsViewComponent: React.FC<RpgAndSettingsViewProps> = ({
                 onClick={async () => {
                   setAdminBusy(true);
                   try {
-                    const resp = await fetch('/api/admin/yt-dlp', {
+                    const resp = await fetch(`/api/admin/yt-dlp?guild_id=${encodeURIComponent(guildId)}`, {
                       method: 'POST',
+                      credentials: 'include',
                       headers: {
                         'Content-Type': 'application/json',
-                        Authorization: `Bearer ${sessionToken}`,
+                        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
                       },
-                      body: JSON.stringify({ is_owner: true, perform_update: false }),
+                      body: JSON.stringify({ guild_id: guildId, perform_update: false }),
                     });
                     const data = await resp.json();
                     setYtdlpStatus(data);
@@ -703,9 +716,10 @@ const RpgAndSettingsViewComponent: React.FC<RpgAndSettingsViewProps> = ({
                 onClick={async () => {
                   setAdminBusy(true);
                   try {
-                    const resp = await fetch('/api/admin/run-tests', {
+                    const resp = await fetch(`/api/admin/run-tests?guild_id=${encodeURIComponent(guildId)}`, {
                       method: 'POST',
-                      headers: { Authorization: `Bearer ${sessionToken}` },
+                      credentials: 'include',
+                      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
                     });
                     const data = await resp.json();
                     setTestResult(data);

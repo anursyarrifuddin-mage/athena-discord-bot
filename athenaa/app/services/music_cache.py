@@ -5,6 +5,7 @@ Modul Cache LRU, Katalog Radio Terverifikasi, Detektor Genre, & Model TrackCandi
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -18,49 +19,56 @@ class LRUCache:
         self.max_size = max_size
         self.ttl = ttl_seconds
         self._cache: OrderedDict[str, Tuple[Any, float]] = OrderedDict()
+        self._lock = threading.RLock()
 
     def get(self, key: str) -> Optional[Any]:
-        if key not in self._cache:
-            return None
-        value, timestamp = self._cache[key]
-        if time.time() - timestamp > self.ttl:
-            del self._cache[key]
-            return None
-        self._cache.move_to_end(key)
-        return value
+        with self._lock:
+            if key not in self._cache:
+                return None
+            value, timestamp = self._cache[key]
+            if time.time() - timestamp > self.ttl:
+                del self._cache[key]
+                return None
+            self._cache.move_to_end(key)
+            return value
 
     def set(self, key: str, value: Any) -> None:
-        if key in self._cache:
-            self._cache.move_to_end(key)
-        elif len(self._cache) >= self.max_size:
-            self._cache.popitem(last=False)
-        self._cache[key] = (value, time.time())
+        with self._lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+            elif len(self._cache) >= self.max_size:
+                self._cache.popitem(last=False)
+            self._cache[key] = (value, time.time())
 
     def pop(self, key: str, default: Any = None) -> Any:
-        if key in self._cache:
-            value, _ = self._cache.pop(key)
-            return value
-        return default
+        with self._lock:
+            if key in self._cache:
+                value, _ = self._cache.pop(key)
+                return value
+            return default
 
     def clear_expired(self) -> int:
-        now = time.time()
-        expired = [k for k, (_, ts) in self._cache.items() if now - ts > self.ttl]
-        for k in expired:
-            del self._cache[k]
-        return len(expired)
+        with self._lock:
+            now = time.time()
+            expired = [k for k, (_, ts) in self._cache.items() if now - ts > self.ttl]
+            for k in expired:
+                del self._cache[k]
+            return len(expired)
 
     def __contains__(self, key: str) -> bool:
-        if key not in self._cache:
-            return False
-        _, timestamp = self._cache[key]
-        if time.time() - timestamp > self.ttl:
-            del self._cache[key]
-            return False
-        return True
+        with self._lock:
+            if key not in self._cache:
+                return False
+            _, timestamp = self._cache[key]
+            if time.time() - timestamp > self.ttl:
+                del self._cache[key]
+                return False
+            return True
 
     def __len__(self) -> int:
-        self.clear_expired()
-        return len(self._cache)
+        with self._lock:
+            self.clear_expired()
+            return len(self._cache)
 
     def __getitem__(self, key: str) -> Any:
         value = self.get(key)

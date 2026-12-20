@@ -189,6 +189,28 @@ def decode_morse(code: str) -> str:
     return "".join(MORSE_REV.get(tok, tok) for tok in (code or "").strip().split())
 
 
+_NESTED_QUANTIFIER_RE = re.compile(r"\([^()]*[+*][^()]*\)[+*{]")
+
+
+def safe_regex_findall(
+    pattern: str,
+    text: str,
+    max_matches: int = 20,
+    max_pattern_len: int = 120,
+    max_text_len: int = 1000,
+) -> List[Any]:
+    """Menjalankan re.findall secara aman dengan batas panjang dan pencegahan ReDoS nested quantifier."""
+    pat = str(pattern or "")
+    txt = str(text or "")
+    if not pat or len(pat) > max_pattern_len:
+        raise ValueError(f"Pola regex kosong atau terlalu panjang (maks {max_pattern_len} karakter).")
+    if len(txt) > max_text_len:
+        raise ValueError(f"Teks uji terlalu panjang (maks {max_text_len} karakter).")
+    if _NESTED_QUANTIFIER_RE.search(pat) or len(re.findall(r"[+*]|\{\d+,\d*\}", pat)) > 8:
+        raise ValueError("Pola regex mengandung nested quantifier yang berisiko ReDoS dan diblokir.")
+    return re.findall(pat, txt)[:max_matches]
+
+
 def _http_get_json(url: str, timeout: float = 8.0, headers: Optional[Dict[str, str]] = None) -> Any:
     hdrs = {"User-Agent": "AthenaaBot/1.6 (https://bot.athenaa.my.id)"}
     if headers:
@@ -202,6 +224,24 @@ def _http_get_text(url: str, timeout: float = 8.0) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "AthenaaBot/1.6"}, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="ignore")
+
+
+def safe_unshorten_url(url: str, timeout: float = 8.0) -> str:
+    """Menelusuri tujuan asli tautan pendek dengan proteksi SSRF pada setiap hop HTTP redirect."""
+    from app.security.validators import build_safe_url_opener, validate_external_url
+
+    cleaned = (url or "").strip()
+    ok, reason = validate_external_url(cleaned, resolve_dns=True)
+    if not ok:
+        raise ValueError(reason)
+    opener = build_safe_url_opener()
+    req = urllib.request.Request(cleaned, headers={"User-Agent": "AthenaaBot/1.6"}, method="HEAD")
+    with opener.open(req, timeout=timeout) as resp:
+        final_url = resp.geturl()
+    ok_final, reason_final = validate_external_url(final_url, resolve_dns=True)
+    if not ok_final:
+        raise ValueError(reason_final)
+    return final_url
 
 
 from app.bot.social_commands import (
@@ -1061,22 +1101,8 @@ def register_allinone_commands(
             await interaction.response.send_message("Masukkan URL lengkap dengan `https://`.", ephemeral=True)
             return
         await interaction.response.defer()
-        def _resolve() -> str:
-            import ipaddress
-            import socket
-            parsed = urllib.parse.urlparse(u)
-            host = (parsed.hostname or "").strip().lower()
-            if not host or host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.endswith(".local"):
-                raise ValueError("Host internal/lokal diblokir demi keamanan.")
-            for fam, _, _, _, sockaddr in socket.getaddrinfo(host, None):
-                ip_obj = ipaddress.ip_address(sockaddr[0])
-                if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
-                    raise ValueError("Alamat IP internal diblokir demi keamanan.")
-            req = urllib.request.Request(u, headers={"User-Agent": "AthenaaBot/8.5"}, method="HEAD")
-            with urllib.request.urlopen(req, timeout=8) as r:
-                return r.geturl()
         try:
-            final_url = await asyncio.to_thread(_resolve)
+            final_url = await asyncio.to_thread(safe_unshorten_url, u, 8.0)
             emb = make_embed(title="Link Unshortener", description=f"**Asal:** `{u}`\n**Tujuan Asli:** `{final_url}`", color=0x9E7EB5, category_label="Athenaa Utility")
             await interaction.followup.send(embed=emb)
         except Exception as exc:
@@ -1201,9 +1227,15 @@ def register_allinone_commands(
     @dev_group.command(name="regex", description="Uji pola Regular Expression terhadap teks")
     async def dev_regex(interaction: discord.Interaction, pattern: str, text: str):
         try:
-            matches = re.findall(pattern, text)[:20]
-        except re.error as exc:
-            await interaction.response.send_message(f"Pola regex error: `{exc}`", ephemeral=True)
+            matches = await asyncio.wait_for(
+                asyncio.to_thread(safe_regex_findall, pattern, text, 20),
+                timeout=1.0,
+            )
+        except asyncio.TimeoutError:
+            await interaction.response.send_message("Eksekusi pola regex melebihi batas waktu (ReDoS guard).", ephemeral=True)
+            return
+        except (re.error, ValueError) as exc:
+            await interaction.response.send_message(f"Pola regex ditolak: `{exc}`", ephemeral=True)
             return
         desc = f"Ditemukan **{len(matches)}** kecocokan:\n```json\n{json.dumps(matches, ensure_ascii=False)}\n```" if matches else "Tidak ada teks yang cocok dengan pola tersebut."
         await interaction.response.send_message(embed=make_embed(title=f"Regex Tester — /{pattern}/", description=desc, color=0x7F5D99, category_label="Athenaa Dev"))
@@ -1525,7 +1557,7 @@ def register_allinone_commands(
             exact = typed == sentence.lower()
             if exact:
                 try:
-                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(interaction.user.id), username=interaction.user.name, display_name=interaction.user.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
+                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(msg.author.id), username=msg.author.name, display_name=msg.author.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
                 except Exception:
                     pass
             await ch.send(f"⌨️ {msg.author.mention} selesai dalam **{elapsed:.1f} detik** — **{wpm} WPM** • Akurasi: **{'100% (+20 EXP)' if exact else 'Ada typo'}**")
@@ -1551,7 +1583,7 @@ def register_allinone_commands(
             cleaned = re.sub(r"\s+", "", msg.content or "")
             if cleaned == "".join(seq):
                 try:
-                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(interaction.user.id), username=interaction.user.name, display_name=interaction.user.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
+                    leveling_service.process_voice_activity(guild_id=str(interaction.guild_id or ""), user_id=str(msg.author.id), username=msg.author.name, display_name=msg.author.display_name, activity_type="minigame_win", cooldown_seconds=0, exp_gain=20)
                 except Exception:
                     pass
                 await ch.send(f"🧠 Ingatan tajam! {msg.author.mention} menjawab benar: {seq_str} (**+20 EXP**).")
