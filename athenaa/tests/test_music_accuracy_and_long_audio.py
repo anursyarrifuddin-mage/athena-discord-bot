@@ -282,6 +282,112 @@ class TestMusicAccuracyAndLongAudio(unittest.TestCase):
         )
         self.assertIn('logger.warning("Gagal mengirim pengumuman lagu berikutnya', client_src)
 
+
+    def test_8_official_priority_mv_request_and_clean_lyrics_fallback(self) -> None:
+        # 1. Poker Face: Official Music Video Lady Gaga harus mengalahkan Fan Lyrics reuploader
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_poker_mv_vs_fan = _fake_yt_search_html([
+            {
+                "id": "fanlyr00001",
+                "title": "Lady Gaga - Poker Face (Lyrics)",
+                "channel": "7clouds",
+                "dur": "3:58",
+                "views": "250.000.000 x ditonton",
+            },
+            {
+                "id": "gagaoffvid2",
+                "title": "Lady Gaga - Poker Face (Official Music Video)",
+                "channel": "Lady Gaga",
+                "dur": "3:36",
+                "views": "1,3 M x ditonton",
+                "official_badge": True,
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_poker_mv_vs_fan)):
+            res_pf = search_songs_with_singer("poker face", limit=5)
+        self.assertTrue(res_pf)
+        self.assertIn("gagaoffvid2", res_pf[0].source_url, f"Official Video harus menang atas fan lyrics, dapat: {res_pf[0]}")
+
+        # 2. Into You Ariana Grande (normal): Official Video (04:15) harus menang atas Official Lyric Video (04:03) bila Topic tidak ada
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_into_you = _fake_yt_search_html([
+            {
+                "id": "intolyric01",
+                "title": "Ariana Grande - Into You (Official Lyric Video)",
+                "channel": "Ariana Grande",
+                "dur": "4:03",
+                "views": "120.000.000 x ditonton",
+                "official_badge": True,
+            },
+            {
+                "id": "intooffvid2",
+                "title": "Ariana Grande - Into You (Official Video)",
+                "channel": "Ariana Grande",
+                "dur": "4:15",
+                "views": "1,2 M x ditonton",
+                "official_badge": True,
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_into_you)):
+            res_iy = search_songs_with_singer("ariana grande into you", limit=5)
+        self.assertTrue(res_iy)
+        self.assertIn("intooffvid2", res_iy[0].source_url, f"Official Video 4:15 harus menang atas Lyric Video 4:03, dapat: {res_iy[0]}")
+
+        # 3. Eksplisit minta MV: "into you ariana grande MV" harus menang atas - Topic maupun Lyric Video
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_into_you_mv = _fake_yt_search_html([
+            {
+                "id": "intotopic00",
+                "title": "Into You",
+                "channel": "Ariana Grande - Topic",
+                "dur": "4:04",
+                "views": "80.000.000 x ditonton",
+            },
+            {
+                "id": "intolyric01",
+                "title": "Ariana Grande - Into You (Official Lyric Video)",
+                "channel": "Ariana Grande",
+                "dur": "4:03",
+                "views": "120.000.000 x ditonton",
+                "official_badge": True,
+            },
+            {
+                "id": "intooffvid2",
+                "title": "Ariana Grande - Into You (Official Video)",
+                "channel": "Ariana Grande",
+                "dur": "4:15",
+                "views": "1,2 M x ditonton",
+                "official_badge": True,
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_into_you_mv)):
+            res_mv = search_songs_with_singer("into you ariana grande MV", limit=5)
+        self.assertTrue(res_mv)
+        self.assertIn("intooffvid2", res_mv[0].source_url, f"Request MV harus pilih Official Video 4:15, dapat: {res_mv[0]}")
+
+        # 4. Fallback Opsi #2: Jika versi resmi tidak ada, clean Lyrics tetap boleh diputar (bukan Sped Up)
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_indie_lyrics = _fake_yt_search_html([
+            {
+                "id": "indiesped01",
+                "title": "Senja Biru - Indie Band (Sped Up Lyrics)",
+                "channel": "SpeedUp Channel",
+                "dur": "2:20",
+                "views": "9.000.000 x ditonton",
+            },
+            {
+                "id": "indielyr002",
+                "title": "Senja Biru - Indie Band (Lyrics)",
+                "channel": "Lyrics Indonesia",
+                "dur": "3:42",
+                "views": "1.200.000 x ditonton",
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_indie_lyrics)):
+            res_fb = search_songs_with_singer("senja biru indie band", limit=5)
+        self.assertTrue(res_fb)
+        self.assertIn("indielyr002", res_fb[0].source_url, f"Fallback #2 clean lyrics harus menang atas Sped Up, dapat: {res_fb[0]}")
+
 if __name__ == "__main__":
     unittest.main()
 

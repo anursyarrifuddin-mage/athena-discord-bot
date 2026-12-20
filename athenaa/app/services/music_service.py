@@ -125,20 +125,51 @@ DESC_ALTERING_VARIANT_RE = re.compile(
 )
 
 
+MV_REQUEST_RE = re.compile(
+    r"\b(?:official\s*(?:music\s*)?video|music\s*video|video\s*klip|video\s*clip|mv)\b",
+    re.IGNORECASE,
+)
+
+NON_LYRIC_VARIANT_RE = re.compile(
+    r"\b("
+    r"remix|remixed|slowed|slow\s*down|reverb|sped[\s\-]*up|speed[\s\-]*up|speedup|spedup|nightcore|daycore|"
+    r"dj|bass[\s\-]*boost(?:ed)?|bassboost|super[\s\-]*bass|full[\s\-]*bass|jedag[\s\-]*jedug|jj|"
+    r"tiktok|tik\s*tok|koplo|dangdut|funkot|fvnky|breakbeat|"
+    r"acoustic|akustik|cover|karaoke|instrumental|8d|mashup|bootleg|live|unplugged|"
+    r"piano\s*version|lofi|lo-fi|phonk|hardstyle|viral\s*tiktok|style\s*thai|city\s*pop"
+    r")\b",
+    re.IGNORECASE,
+)
+
+FAN_LYRIC_CHANNEL_RE = re.compile(
+    r"\b("
+    r"lyrics?|lirik|7clouds|syrebralvibes|taj\s*tracks|vibe\s*music|shadow\s*music|"
+    r"unique\s*vibes|dopelyrics|aura\s*melody|chill\s*tracks|superbass|nightcore|sped\s*up|slowed"
+    r")\b",
+    re.IGNORECASE,
+)
+
+KNOWN_OFFICIAL_LABEL_CHANNELS = {
+    "smtown", "hybe labels", "jyp entertainment", "yg entertainment", "starship tv",
+    "1thek", "stone music entertainment", "warner records", "atlantic records",
+    "republic records", "universal music", "sony music", "interscope records",
+    "def jam recordings", "columbia records", "rca records", "capitol records",
+    "musica studios", "trinity optima production", "aquarius musikindo", "nagashwara",
+}
+
+
 def _is_unwanted_variant_or_spam(title: str, artist: str = "") -> bool:
-    """Mendeteksi apakah kandidat lagu adalah versi DJ/Remix/Slowed/TikTok/Cover, re-uploader lirik, atau spam hashtag."""
+    """Mendeteksi varian audio yang diubah (DJ/Remix/Slowed/Speedup/Superbass/Cover) atau spam hashtag.
+    Video lirik bersih (clean lyrics) TIDAK diblokir total agar bisa menjadi fallback #2 jika versi resmi tidak ada."""
     t_str = title or ""
     a_str = artist or ""
     art_low = a_str.strip().lower()
-    if art_low in ("release", "various artists", "music lyrics", "lyrics", "lyric video") or art_low.startswith("dj "):
+    if art_low in ("release", "various artists") or art_low.startswith("dj "):
         return True
     if HASHTAG_SPAM_RE.search(t_str):
         return True
-    # Izinkan "Official Lyric Video" resmi (audio studio murni tanpa intro drama MV),
-    # kecuali jika mengandung kata kunci DJ/Remix/Slowed/TikTok/Cover lain!
-    check_title = OFFICIAL_LYRIC_VIDEO_RE.sub("", t_str) if OFFICIAL_LYRIC_VIDEO_RE.search(t_str) else t_str
-    combined = f"{check_title} {a_str}"
-    if SPECIAL_VERSION_KEYWORDS_RE.search(combined) or AUDIO_ALTERING_VARIANT_RE.search(combined):
+    combined = f"{t_str} {a_str}"
+    if AUDIO_ALTERING_VARIANT_RE.search(combined) or NON_LYRIC_VARIANT_RE.search(combined):
         return True
     return False
 
@@ -591,13 +622,15 @@ def _parse_view_count(view_text: str) -> int:
     if not num_match:
         return 0
     raw_num = num_match.group(1)
+    if "miliar" in low or "b " in low or low.endswith("b") or "億" in low or "亿" in low:
+        return int(float(raw_num.replace(",", ".")) * 1_000_000_000)
+    if ("ditonton" in low or "," in raw_num) and re.search(r"\d+(?:[.,]\d+)?\s*m\b", low):
+        return int(float(raw_num.replace(",", ".")) * 1_000_000_000)
     if any(m in low for m in ("jt", "juta", "million", "萬", "万")) or low.endswith("m") or "m " in low:
         mult = 10_000 if ("萬" in low or "万" in low) else 1_000_000
         return int(float(raw_num.replace(",", ".")) * mult)
     if any(k in low for k in ("rb", "ribu")) or low.endswith("k") or "k " in low:
         return int(float(raw_num.replace(",", ".")) * 1_000)
-    if "miliar" in low or "b " in low or low.endswith("b") or "億" in low or "亿" in low:
-        return int(float(raw_num.replace(",", ".")) * 1_000_000_000)
     digits_only = re.sub(r"\D", "", low)
     return int(digits_only) if digits_only else 0
 
@@ -879,8 +912,9 @@ def _search_youtube_with_views(
         return []
 
     norm_query = _normalize_typo_query(cleaned)
+    query_wants_mv = bool(MV_REQUEST_RE.search(norm_query))
     core_user_query = re.sub(
-        r"\b(official\s*audio|audio|lyrics|song|provided\s+to\s+youtube)\b",
+        r"\b(official\s*(?:music\s*)?(?:audio|video)|music\s*video|video\s*klip|video\s*clip|mv|audio|lyrics?|lirik|song|provided\s+to\s+youtube)\b",
         "",
         norm_query,
         flags=re.IGNORECASE,
@@ -889,7 +923,7 @@ def _search_youtube_with_views(
     low_nq = norm_query.lower()
     if studio_master_only:
         search_term = f'{norm_query} "Provided to YouTube"'
-    elif exact_query or any(kw in low_nq for kw in ("official audio", "audio", "topic", "lyrics", "lyric", "remix", "slowed", "dj ", "tiktok")):
+    elif exact_query or query_wants_mv or any(kw in low_nq for kw in ("official audio", "audio", "topic", "lyrics", "lyric", "remix", "slowed", "dj ", "tiktok")):
         search_term = norm_query
     else:
         search_term = f"{norm_query} official audio"
@@ -960,15 +994,27 @@ def _search_youtube_with_views(
                     desc_text += " " + "".join(str(r.get("text", "")) for r in runs_ds)
                 is_yt_music_provided = "provided to youtube" in desc_text.lower() or "auto-generated by youtube" in desc_text.lower()
 
+                raw_ch_low = raw_channel.strip().lower()
                 badges = vr.get("ownerBadges") or []
-                is_official_artist = any(
+                is_artist_badge = any(
                     any(
                         tok in str(b.get("metadataBadgeRenderer", "")).upper()
                         for tok in ("OFFICIAL_ARTIST", "VERIFIED_ARTIST")
                     )
                     for b in badges
                 )
-                is_topic_master = "- topic" in raw_channel.lower() or is_yt_music_provided
+                is_fan_lyric_channel = bool(FAN_LYRIC_CHANNEL_RE.search(raw_ch_low))
+                is_vevo_or_label = (
+                    "vevo" in raw_ch_low
+                    or raw_ch_low.endswith(" official")
+                    or raw_ch_low in KNOWN_OFFICIAL_LABEL_CHANNELS
+                )
+                is_official_artist = (is_artist_badge or is_vevo_or_label) and not is_fan_lyric_channel
+                if not is_official_artist and not is_fan_lyric_channel and "official" in raw_title.lower():
+                    ch_norm_chk = normalize_artist_only(raw_channel)
+                    if ch_norm_chk and len(ch_norm_chk) >= 3 and ch_norm_chk in normalize_artist_only(raw_title.split(" - ", 1)[0]):
+                        is_official_artist = True
+                is_topic_master = "- topic" in raw_ch_low or is_yt_music_provided
 
                 dur_text = vr.get("lengthText", {}).get("simpleText", "")
                 duration_sec = _parse_duration_str(dur_text)
@@ -1003,31 +1049,51 @@ def _search_youtube_with_views(
                 is_mv = bool(MUSIC_VIDEO_INDICATOR_RE.search(raw_title))
                 is_official_audio_tag = "official audio" in raw_low
                 is_official_lyric_tag = bool(OFFICIAL_LYRIC_VIDEO_RE.search(raw_title))
+                is_lyric_any = is_official_lyric_tag or bool(re.search(r"\b(lyrics?|lirik)\b", raw_low)) or is_fan_lyric_channel
                 is_unrequested_altered = (not query_wants_altered) and (
                     bool(AUDIO_ALTERING_VARIANT_RE.search(f"{raw_title} {raw_channel}"))
                     or bool(DESC_ALTERING_VARIANT_RE.search(desc_text))
                 )
 
-                # Bobot relevansi judul+artis (utama) + popularitas logaritmik + kualitas studio
+                # Bobot relevansi judul+artis (utama) + popularitas logaritmik + hierarki sumber resmi
                 view_log_bonus = int(math.log10(max(10, views)) * 450_000) if views > 0 else 0
                 popularity_score = view_log_bonus + max(0, (25 - item_idx) * 100_000)
                 popularity_score += int(fuzzy_sim * 30_000_000)
 
-                if is_topic_master:
-                    popularity_score += 4_500_000
-                elif is_official_artist and (is_official_audio_tag or is_official_lyric_tag):
-                    popularity_score += 4_000_000
-                elif is_official_audio_tag:
-                    popularity_score += 3_000_000
-                elif is_official_lyric_tag:
-                    popularity_score += 2_200_000
-                elif is_official_artist and not is_mv:
-                    popularity_score += 1_500_000
-
-                # Penalti moderat untuk MV: tetap kalah dari - Topic / Official Audio lagu & artis yang SAMA,
-                # namun tidak menggugurkan lagu yang diminta jika MV adalah satu-satunya rilis resmi
-                if is_mv:
-                    popularity_score -= 3_000_000
+                if query_wants_mv:
+                    if is_official_artist and is_mv:
+                        popularity_score += 11_000_000
+                    elif is_mv and not is_fan_lyric_channel:
+                        popularity_score += 7_500_000
+                    elif is_official_artist and not is_lyric_any:
+                        popularity_score += 3_500_000
+                    elif is_topic_master:
+                        popularity_score += 2_500_000
+                    elif is_official_artist and is_lyric_any:
+                        popularity_score += 1_500_000
+                    elif is_lyric_any:
+                        popularity_score -= 2_000_000
+                else:
+                    # Prioritas Normal:
+                    # 1. Official Audio / - Topic (+10M / +9M)
+                    # 2. Official Video / MV dari kanal resmi (+7.5M)
+                    # 3. Official Lyric Video dari kanal resmi (+6.0M)
+                    # 4. Non-official Audio / Video (+2.0M / +1.5M)
+                    # 5. Fallback Opsi #2: Fan Lyrics bersih tanpa speedup/slowed/superbass (+500K)
+                    if is_topic_master:
+                        popularity_score += 10_000_000
+                    elif is_official_artist and (is_official_audio_tag or (not is_mv and not is_lyric_any)):
+                        popularity_score += 9_000_000
+                    elif is_official_artist and is_mv:
+                        popularity_score += 7_500_000
+                    elif is_official_artist and is_lyric_any:
+                        popularity_score += 6_000_000
+                    elif is_official_audio_tag and not is_fan_lyric_channel and not is_mv:
+                        popularity_score += 2_000_000
+                    elif is_mv and not is_fan_lyric_channel:
+                        popularity_score += 1_500_000
+                    elif is_lyric_any:
+                        popularity_score += 500_000
 
                 # Klip pendek (< 105 detik / 01:45) hampir selalu Shorts/TikTok/snippet/speed-up
                 is_suspicious_short_clip = (
@@ -1046,6 +1112,17 @@ def _search_youtube_with_views(
                     elif dur_diff >= 28:
                         popularity_score -= 8_000_000
 
+                if is_topic_master or (is_official_artist and (is_official_audio_tag or (not is_mv and not is_lyric_any))):
+                    cand_notice = "YouTube Music Official Audio"
+                elif is_official_artist and is_mv:
+                    cand_notice = "YouTube Official Video"
+                elif is_official_artist and is_lyric_any:
+                    cand_notice = "YouTube Official Lyric Video"
+                elif is_lyric_any:
+                    cand_notice = "YouTube Lyrics Fallback"
+                else:
+                    cand_notice = "YouTube Music Track"
+
                 cand_obj = TrackCandidate(
                     title=song_title,
                     artist=artist_name,
@@ -1055,7 +1132,7 @@ def _search_youtube_with_views(
                     source_url=direct_watch_url,
                     stream_url="",
                     thumbnail_url=thumb_url,
-                    notice="YouTube Music Official Audio" if (is_topic_master or is_official_audio_tag or (is_official_artist and is_official_lyric_tag)) else "YouTube Music Track",
+                    notice=cand_notice,
                     views=views,
                     quality_score=popularity_score,
                 )
@@ -1738,17 +1815,20 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
         if direct_cand:
             return [direct_cand]
 
-    has_special_version = bool(SPECIAL_VERSION_KEYWORDS_RE.search(cleaned))
+    query_wants_mv = bool(MV_REQUEST_RE.search(cleaned))
+    has_special_version = bool(AUDIO_ALTERING_VARIANT_RE.search(cleaned) or NON_LYRIC_VARIANT_RE.search(cleaned))
     requested_variant_tokens = [m.lower() for m in SPECIAL_VERSION_KEYWORDS_RE.findall(cleaned)] if has_special_version else []
     typo_variants = _generate_typo_tolerant_queries(cleaned)
 
     search_queries: List[str] = []
     for variant in typo_variants[:1]:
-        if has_special_version:
+        if query_wants_mv:
+            search_queries.append(variant)
+        elif has_special_version:
             search_queries.append(variant)
             search_queries.append(f"{variant} audio")
         else:
-            # Cari query persis (seperti pencarian YouTube: "multo") DAN "multo official audio"
+            # Cari query persis (untuk Official Video/Topic/Audio) DAN versi "official audio"
             search_queries.append(variant)
             search_queries.append(f"{variant} official audio")
 
@@ -1791,13 +1871,16 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
                 cand_low = f"{item.title} {item.artist}".lower()
                 matched_v = sum(1 for tok in requested_variant_tokens if tok in cand_low)
                 variant_bonus = matched_v * 0.5
-            else:
-                if "topic" in (item.artist or "").lower() or "official" in (item.notice or "").lower():
-                    variant_bonus += 0.25
+            elif query_wants_mv and item.notice == "YouTube Official Video":
+                variant_bonus = 0.6
+            elif not query_wants_mv:
+                if item.notice == "YouTube Music Official Audio":
+                    variant_bonus = 0.35
+                elif item.notice == "YouTube Official Video":
+                    variant_bonus = 0.20
 
             short_pen = -2.5 if (0 < item.duration_sec < 105) else 0.0
-            mv_pen = -0.45 if (not has_special_version and _is_music_video(item.title)) else 0.0
-            total_score = (best_sim * 6.0) + (q_score * 0.65) + rank_bonus + variant_bonus + short_pen + mv_pen
+            total_score = (best_sim * 6.0) + (q_score * 1.0) + rank_bonus + variant_bonus + short_pen
             prev = best_by_clean_key.get(dedup_key)
             if prev is not None:
                 prev_score, prev_item = prev
