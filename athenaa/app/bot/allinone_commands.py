@@ -189,6 +189,28 @@ def decode_morse(code: str) -> str:
     return "".join(MORSE_REV.get(tok, tok) for tok in (code or "").strip().split())
 
 
+_NESTED_QUANTIFIER_RE = re.compile(r"\([^()]*[+*][^()]*\)[+*{]")
+
+
+def safe_regex_findall(
+    pattern: str,
+    text: str,
+    max_matches: int = 20,
+    max_pattern_len: int = 120,
+    max_text_len: int = 1000,
+) -> List[Any]:
+    """Menjalankan re.findall secara aman dengan batas panjang dan pencegahan ReDoS nested quantifier."""
+    pat = str(pattern or "")
+    txt = str(text or "")
+    if not pat or len(pat) > max_pattern_len:
+        raise ValueError(f"Pola regex kosong atau terlalu panjang (maks {max_pattern_len} karakter).")
+    if len(txt) > max_text_len:
+        raise ValueError(f"Teks uji terlalu panjang (maks {max_text_len} karakter).")
+    if _NESTED_QUANTIFIER_RE.search(pat) or len(re.findall(r"[+*]|\{\d+,\d*\}", pat)) > 8:
+        raise ValueError("Pola regex mengandung nested quantifier yang berisiko ReDoS dan diblokir.")
+    return re.findall(pat, txt)[:max_matches]
+
+
 def _http_get_json(url: str, timeout: float = 8.0, headers: Optional[Dict[str, str]] = None) -> Any:
     hdrs = {"User-Agent": "AthenaaBot/1.6 (https://bot.athenaa.my.id)"}
     if headers:
@@ -1205,9 +1227,15 @@ def register_allinone_commands(
     @dev_group.command(name="regex", description="Uji pola Regular Expression terhadap teks")
     async def dev_regex(interaction: discord.Interaction, pattern: str, text: str):
         try:
-            matches = re.findall(pattern, text)[:20]
-        except re.error as exc:
-            await interaction.response.send_message(f"Pola regex error: `{exc}`", ephemeral=True)
+            matches = await asyncio.wait_for(
+                asyncio.to_thread(safe_regex_findall, pattern, text, 20),
+                timeout=1.0,
+            )
+        except asyncio.TimeoutError:
+            await interaction.response.send_message("Eksekusi pola regex melebihi batas waktu (ReDoS guard).", ephemeral=True)
+            return
+        except (re.error, ValueError) as exc:
+            await interaction.response.send_message(f"Pola regex ditolak: `{exc}`", ephemeral=True)
             return
         desc = f"Ditemukan **{len(matches)}** kecocokan:\n```json\n{json.dumps(matches, ensure_ascii=False)}\n```" if matches else "Tidak ada teks yang cocok dengan pola tersebut."
         await interaction.response.send_message(embed=make_embed(title=f"Regex Tester — /{pattern}/", description=desc, color=0x7F5D99, category_label="Athenaa Dev"))

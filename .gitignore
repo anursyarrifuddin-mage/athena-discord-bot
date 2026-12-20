@@ -53,3 +53,4 @@ Thumbs.db
 release_artifacts/
 *.zip
 .remember/
+.agents/

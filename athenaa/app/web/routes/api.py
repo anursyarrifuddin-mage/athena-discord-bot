@@ -138,6 +138,10 @@ class CryptoGenerateKeyRequest(BaseModel):
 START_TIME = time.time()
 MAX_SESSIONS_PER_USER = 5
 rate_limiter = SlidingWindowRateLimiter(max_requests=1000, window_seconds=60)
+rsa_keygen_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
+CRYPTO_MAX_TEXT_CHARS = 50000
+CRYPTO_MAX_STAGES = 10
+CRYPTO_MAX_KEY_CHARS = 8192
 academy_service = AcademyService()
 leveling_service = LevelingService()
 backup_service = BackupService()
@@ -2041,7 +2045,8 @@ def create_fastapi_app():
         if not code or not settings.discord_client_id or not settings.discord_client_secret:
             return HTMLResponse("<h3>Parameter OAuth2 Discord tidak lengkap.</h3>", status_code=400)
         expected_state = (request.cookies.get("athenaa_oauth_state") or "").strip()
-        if expected_state and not hmac.compare_digest(expected_state, (state or "").strip()):
+        incoming_state = (state or "").strip()
+        if not expected_state or not incoming_state or not hmac.compare_digest(expected_state, incoming_state):
             return HTMLResponse("<h3>Verifikasi keamanan OAuth2 (state CSRF) tidak valid. Silakan ulangi login.</h3>", status_code=400)
 
         redirect_uri = _resolve_oauth_redirect_uri(request)
@@ -2187,8 +2192,11 @@ def create_fastapi_app():
                 value=token_str,
                 max_age=604800,
                 path="/",
+                httponly=True,
+                secure=redirect_uri.startswith("https://"),
                 samesite="lax",
             )
+            response.delete_cookie("athenaa_oauth_state", path="/")
             return response
         except Exception as exc:
             print(f"[OAUTH ERROR] {exc}")
@@ -3734,7 +3742,15 @@ def create_fastapi_app():
         return get_crypto_config()
 
     @app.post("/api/crypto/generate-key")
-    async def api_crypto_generate_key(body: CryptoGenerateKeyRequest):
+    async def api_crypto_generate_key(
+        request: Request,
+        body: CryptoGenerateKeyRequest,
+        _rl: None = Depends(rate_limit_dependency),
+    ):
+        if (body.algorithm or "").strip().lower() == "rsa_oaep":
+            client_host = request.client.host if getattr(request, "client", None) else "unknown"
+            if not rsa_keygen_rate_limiter.allow(f"rsa:{client_host}"):
+                raise HTTPException(status_code=429, detail="Terlalu banyak permintaan RSA keygen. Coba lagi sebentar.")
         try:
             key = generate_key_for_algorithm(body.algorithm, body.options)
         except ValueError as e:
@@ -3742,7 +3758,26 @@ def create_fastapi_app():
         return {"algorithm": body.algorithm, "key": key}
 
     @app.post("/api/crypto/execute")
-    async def api_crypto_execute(body: CryptoExecuteRequest):
+    async def api_crypto_execute(
+        body: CryptoExecuteRequest,
+        _rl: None = Depends(rate_limit_dependency),
+    ):
+        if len(body.text) > CRYPTO_MAX_TEXT_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Teks input terlalu panjang (maksimal {CRYPTO_MAX_TEXT_CHARS} karakter).",
+            )
+        if len(body.stages) > CRYPTO_MAX_STAGES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Jumlah tahap melebihi batas maksimal ({CRYPTO_MAX_STAGES} tahap).",
+            )
+        for s in body.stages:
+            if len(s.key or "") > CRYPTO_MAX_KEY_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Panjang kunci melebihi batas maksimal ({CRYPTO_MAX_KEY_CHARS} karakter).",
+                )
         stages = [
             PipelineStage(algorithm=s.algorithm, key=s.key, options=dict(s.options or {}))
             for s in body.stages
