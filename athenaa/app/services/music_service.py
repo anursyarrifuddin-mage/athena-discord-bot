@@ -103,13 +103,23 @@ OFFICIAL_LYRIC_VIDEO_RE = re.compile(r"\bofficial\s+lyrics?\s*(?:video)?\b", re.
 
 AUDIO_ALTERING_VARIANT_RE = re.compile(
     r"\b("
-    r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|fast\s*version|"
+    r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|fast\s*version|1\.25x|1\.5x|2x\s*speed|"
     r"slowed(?:\s*down)?|slow\s*down|reverb|nightcore|daycore|chipmunk|pitched(?:\s*(?:up|down))?|"
-    r"remix|remixed|dj|bass[\s\-]*boost(?:ed)?|jedag[\s\-]*jedug|jj|"
-    r"koplo|dangdut|funkot|fvnky|breakbeat|phonk|hardstyle|"
+    r"super[\s\-]*bass|full[\s\-]*bass|extra[\s\-]*bass|sub[\s\-]*bass|mega[\s\-]*bass|"
+    r"bass[\s\-]*boost(?:ed)?|bassboost|horeg|glerr|jedag[\s\-]*jedug|jedug|jj|"
+    r"remix|remixed|dj|koplo|dangdut|funkot|fvnky|breakbeat|phonk|hardstyle|club\s*mix|"
     r"8d(?:\s*audio)?|mashup|bootleg|karaoke|instrumental|off\s*vocal|no\s*vocal|"
-    r"tiktok\s*version|tik\s*tok\s*version|versi\s*tiktok|lofi\s*version|lo-fi\s*version|"
-    r"piano\s*version|music\s*box|city\s*pop"
+    r"tiktok|tik\s*tok|shorts|audio\s*edit|edit\s*audio|velocity|amv|gmv|fancam|dance\s*practice|"
+    r"teaser|snippet|ringtone|lofi\s*version|lo-fi\s*version|piano\s*version|music\s*box|city\s*pop"
+    r")\b",
+    re.IGNORECASE,
+)
+
+DESC_ALTERING_VARIANT_RE = re.compile(
+    r"\b("
+    r"sped[\s\-]*up|speed[\s\-]*up|spedup|speedup|slowed|reverb|nightcore|daycore|"
+    r"super[\s\-]*bass|full[\s\-]*bass|bass[\s\-]*boost(?:ed)?|bassboost|horeg|jedag[\s\-]*jedug|"
+    r"remix|remixed|karaoke|instrumental|8d\s*audio|city\s*pop|tiktok\s*version|versi\s*tiktok"
     r")\b",
     re.IGNORECASE,
 )
@@ -128,7 +138,7 @@ def _is_unwanted_variant_or_spam(title: str, artist: str = "") -> bool:
     # kecuali jika mengandung kata kunci DJ/Remix/Slowed/TikTok/Cover lain!
     check_title = OFFICIAL_LYRIC_VIDEO_RE.sub("", t_str) if OFFICIAL_LYRIC_VIDEO_RE.search(t_str) else t_str
     combined = f"{check_title} {a_str}"
-    if SPECIAL_VERSION_KEYWORDS_RE.search(combined):
+    if SPECIAL_VERSION_KEYWORDS_RE.search(combined) or AUDIO_ALTERING_VARIANT_RE.search(combined):
         return True
     return False
 
@@ -952,7 +962,10 @@ def _search_youtube_with_views(
 
                 badges = vr.get("ownerBadges") or []
                 is_official_artist = any(
-                    "OFFICIAL_ARTIST" in str(b.get("metadataBadgeRenderer", {}).get("style", ""))
+                    any(
+                        tok in str(b.get("metadataBadgeRenderer", "")).upper()
+                        for tok in ("OFFICIAL_ARTIST", "VERIFIED_ARTIST")
+                    )
                     for b in badges
                 )
                 is_topic_master = "- topic" in raw_channel.lower() or is_yt_music_provided
@@ -990,7 +1003,10 @@ def _search_youtube_with_views(
                 is_mv = bool(MUSIC_VIDEO_INDICATOR_RE.search(raw_title))
                 is_official_audio_tag = "official audio" in raw_low
                 is_official_lyric_tag = bool(OFFICIAL_LYRIC_VIDEO_RE.search(raw_title))
-                is_unrequested_altered = (not query_wants_altered) and bool(AUDIO_ALTERING_VARIANT_RE.search(raw_title))
+                is_unrequested_altered = (not query_wants_altered) and (
+                    bool(AUDIO_ALTERING_VARIANT_RE.search(f"{raw_title} {raw_channel}"))
+                    or bool(DESC_ALTERING_VARIANT_RE.search(desc_text))
+                )
 
                 # Bobot relevansi judul+artis (utama) + popularitas logaritmik + kualitas studio
                 view_log_bonus = int(math.log10(max(10, views)) * 450_000) if views > 0 else 0
@@ -1012,6 +1028,14 @@ def _search_youtube_with_views(
                 # namun tidak menggugurkan lagu yang diminta jika MV adalah satu-satunya rilis resmi
                 if is_mv:
                     popularity_score -= 3_000_000
+
+                # Klip pendek (< 105 detik / 01:45) hampir selalu Shorts/TikTok/snippet/speed-up
+                is_suspicious_short_clip = (
+                    0 < duration_sec < 105
+                    and not (0 < expected_duration_sec < 115)
+                )
+                if is_suspicious_short_clip:
+                    popularity_score -= 14_000_000
 
                 if expected_duration_sec > 0 and duration_sec > 0:
                     dur_diff = abs(duration_sec - expected_duration_sec)
@@ -1050,11 +1074,11 @@ def _search_youtube_with_views(
                     prev_score, prev_cand = prev_entry
                     # Jika salah satu versi >= 40 detik lebih panjang dari versi studio lainnya (ciri khas MV dengan intro drama),
                     # beri penalti pada versi yang lebih panjang dan bonus pada versi studio yang lebih ringkas!
-                    if expected_duration_sec <= 0 and prev_cand.duration_sec > 0 and duration_sec > 0:
-                        if prev_cand.duration_sec - duration_sec >= 40 and not is_mv:
-                            popularity_score += 3_000_000
-                        elif duration_sec - prev_cand.duration_sec >= 40 and not (is_topic_master or is_official_audio_tag):
-                            popularity_score -= 3_000_000
+                    if expected_duration_sec <= 0 and prev_cand.duration_sec >= 130 and duration_sec >= 130:
+                        if prev_cand.duration_sec >= 260 and prev_cand.duration_sec - duration_sec >= 40 and not is_mv:
+                            popularity_score += 2_500_000
+                        elif duration_sec >= 260 and duration_sec - prev_cand.duration_sec >= 40 and not (is_topic_master or is_official_audio_tag):
+                            popularity_score -= 2_500_000
                     if popularity_score > prev_score:
                         best_by_base_key[base_key] = (popularity_score, cand_obj)
                         _register_track_meta(
@@ -1083,8 +1107,8 @@ def _search_youtube_with_views(
         if not scored_results and fallback_altered_by_key:
             scored_results.extend(fallback_altered_by_key.values())
 
-        # Jika YouTube menyarankan koreksi typo (didYouMean) dan hasil saat ini sedikit, gabungkan dengan hasil koreksi
-        if _allow_spellcheck_retry and corrected_q and len(scored_results) < 3:
+        # Jika YouTube menyarankan koreksi typo (didYouMean / showingResultsFor), selalu gabungkan hasil resminya
+        if _allow_spellcheck_retry and corrected_q:
             cleaned_corr = re.sub(
                 r"\b(official\s*audio|audio|lyrics)\b",
                 "",
@@ -1099,12 +1123,15 @@ def _search_youtube_with_views(
                     min_views=min_views,
                     studio_master_only=studio_master_only,
                     _allow_spellcheck_retry=False,
+                    expected_duration_sec=expected_duration_sec,
                 )
                 for r_score, r_cand in retry_hits:
                     b_key = f"{normalize_title_only(r_cand.title)}::{normalize_artist_only(r_cand.artist)}"
-                    if b_key not in seen_base_titles:
-                        seen_base_titles.add(b_key)
-                        scored_results.append((r_score + 500_000, r_cand))
+                    boosted_score = r_score + 1_200_000
+                    prev_r = best_by_base_key.get(b_key)
+                    if prev_r is None or boosted_score > prev_r[0]:
+                        best_by_base_key[b_key] = (boosted_score, r_cand)
+                scored_results = list(best_by_base_key.values())
 
         scored_results.sort(key=lambda x: x[0], reverse=True)
         return scored_results
@@ -1744,8 +1771,6 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
             if _is_album_or_compilation(item.title, item.duration_sec, item.artist):
                 continue
             if not has_special_version:
-                if _is_music_video(item.title):
-                    continue
                 if _is_unwanted_variant_or_spam(item.title, item.artist):
                     continue
 
@@ -1770,15 +1795,17 @@ def search_songs_with_singer(query: str, limit: int = 25) -> List[TrackCandidate
                 if "topic" in (item.artist or "").lower() or "official" in (item.notice or "").lower():
                     variant_bonus += 0.25
 
-            total_score = (best_sim * 6.0) + (q_score * 0.65) + rank_bonus + variant_bonus
+            short_pen = -2.5 if (0 < item.duration_sec < 105) else 0.0
+            mv_pen = -0.45 if (not has_special_version and _is_music_video(item.title)) else 0.0
+            total_score = (best_sim * 6.0) + (q_score * 0.65) + rank_bonus + variant_bonus + short_pen + mv_pen
             prev = best_by_clean_key.get(dedup_key)
             if prev is not None:
                 prev_score, prev_item = prev
-                if not has_special_version and prev_item.duration_sec > 0 and item.duration_sec > 0:
-                    if prev_item.duration_sec - item.duration_sec >= 40:
-                        total_score += 1.5
-                    elif item.duration_sec - prev_item.duration_sec >= 40:
-                        total_score -= 1.5
+                if not has_special_version and prev_item.duration_sec >= 130 and item.duration_sec >= 130:
+                    if prev_item.duration_sec >= 260 and prev_item.duration_sec - item.duration_sec >= 40:
+                        total_score += 1.0
+                    elif item.duration_sec >= 260 and item.duration_sec - prev_item.duration_sec >= 40:
+                        total_score -= 1.0
                 if total_score > prev_score:
                     best_by_clean_key[dedup_key] = (total_score, item)
             else:

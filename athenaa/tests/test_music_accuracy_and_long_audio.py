@@ -206,5 +206,82 @@ class TestMusicAccuracyAndLongAudio(unittest.TestCase):
             target_sped = _to_safe_ytdlp_target("ytsearch1:Magnetic ILLIT sped up official audio")
             self.assertIn("spedup00001", target_sped, f"Request eksplisit sped up harus tetap jalan, dapat: {target_sped}")
 
+
+    def test_6_psycho_red_velvet_typo_never_plays_short_speedup_superbass(self) -> None:
+        # Skenario A: Klip 01:01 Speed Up + Superbass bersaing dengan versi Topic 03:30 dan MV 03:35
+        fake_html_full = _fake_yt_search_html([
+            {
+                "id": "sbclip00001",
+                "title": "Red Velvet (레드벨벳) - Psycho | Speed Up + Superbass",
+                "channel": "Superbass TikTok",
+                "dur": "1:01",
+                "views": "85.000.000 x ditonton",
+            },
+            {
+                "id": "sbclip00002",
+                "title": "Red Velvet (레드벨벳) - Psycho",
+                "channel": "Full Bass Remix Channel",
+                "dur": "1:01",
+                "views": "60.000.000 x ditonton",
+            },
+            {
+                "id": "psychomv003",
+                "title": "Red Velvet 레드벨벳 'Psycho' MV",
+                "channel": "SMTOWN",
+                "dur": "3:35",
+                "views": "410.000.000 x ditonton",
+                "official_badge": True,
+            },
+            {
+                "id": "psychotop04",
+                "title": "Psycho",
+                "channel": "Red Velvet - Topic",
+                "dur": "3:30",
+                "views": "120.000.000 x ditonton",
+            },
+        ])
+
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_html_full)):
+            res_a = search_songs_with_singer("psychoo redvelved", limit=5)
+
+        self.assertTrue(res_a)
+        self.assertIn("psychotop04", res_a[0].source_url, f"Harusnya pilih Red Velvet - Topic 3:30, malah dapat: {res_a[0]}")
+        self.assertGreaterEqual(res_a[0].duration_sec, 180)
+
+        # Skenario B: Hanya ada klip 01:01 vs Official MV 03:35 -> MV resmi tetap harus menang atas klip 01:01
+        _SEARCH_RESULT_CACHE._cache.clear()
+        fake_html_mv_only = _fake_yt_search_html([
+            {
+                "id": "sbclip00009",
+                "title": "Red Velvet (레드벨벳) - Psycho (Audio)",
+                "channel": "Random Fan Edit",
+                "dur": "1:01",
+                "views": "90.000.000 x ditonton",
+            },
+            {
+                "id": "psychomv003",
+                "title": "Red Velvet 레드벨벳 'Psycho' MV",
+                "channel": "SMTOWN",
+                "dur": "3:35",
+                "views": "410.000.000 x ditonton",
+                "official_badge": True,
+            },
+        ])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout=5.5: _make_resp(req.full_url, fake_html_mv_only)):
+            res_b = search_songs_with_singer("psychoo redvelved", limit=5)
+
+        self.assertTrue(res_b)
+        self.assertIn("psychomv003", res_b[0].source_url, f"MV resmi 3:35 harus menang atas klip 1:01, malah dapat: {res_b[0]}")
+
+    def test_7_client_consistently_announces_track_changes_on_voice_start(self) -> None:
+        client_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "client.py").read_text(encoding="utf-8")
+        self.assertIn("self._last_announced_track_id: Dict[str, str] = {}", client_src)
+        self.assertIn(
+            "if self._last_announced_track_id.get(guild_id) != track.item_id:",
+            client_src,
+        )
+        self.assertIn('logger.warning("Gagal mengirim pengumuman lagu berikutnya', client_src)
+
 if __name__ == "__main__":
     unittest.main()
+

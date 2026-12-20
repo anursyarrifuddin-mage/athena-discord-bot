@@ -518,6 +518,7 @@ def build_discord_bot(
             self._active_vc_volume: Dict[str, int] = {}
             self._track_user_agents: Dict[str, str] = {}
             self._music_text_channel_ids: Dict[str, str] = {}
+            self._last_announced_track_id: Dict[str, str] = {}
             self._syncing_track_key: Dict[str, str] = {}
             self._playback_gen: Dict[str, int] = {}
             self._last_sync_attempt: Dict[str, float] = {}
@@ -940,29 +941,47 @@ def build_discord_bot(
             return {}
 
         async def _announce_next_track_to_channel(self, guild_id: str, next_item: Any) -> None:
-            """Mengirimkan informasi lagu berikutnya ke channel teks Discord seperti saat memulai musik."""
+            """Mengirimkan panel Now Playing otomatis setiap kali lagu baru mulai diputar di Voice Channel."""
+            gid_s = str(guild_id or "").strip()
+            next_tid = str(getattr(next_item, "item_id", "") or "")
             try:
-                cfg = self._get_guild_full_settings(guild_id)
-                if int(cfg.get("announce_next_track", 1) or 1) == 0:
+                cfg = self._get_guild_full_settings(gid_s)
+                raw_ann_cfg = cfg.get("announce_next_track")
+                if raw_ann_cfg is not None and str(raw_ann_cfg).strip() != "" and int(raw_ann_cfg) == 0:
                     return
-                ch_id = self._music_text_channel_ids.get(str(guild_id)) or str(cfg.get("music_channel_id") or "")
-                if not ch_id or not str(ch_id).isdigit():
+                st_cur = queue_service.get_state(gid_s)
+                if not st_cur.current_track or (next_tid and st_cur.current_track.item_id != next_tid):
                     return
-                vc_guild = self.get_guild(int(guild_id)) if str(guild_id).isdigit() else None
-                channel = await self._resolve_discord_text_channel(vc_guild, str(ch_id))
+                ch_id = self._music_text_channel_ids.get(gid_s) or str(cfg.get("music_channel_id") or "")
+                channel = None
+                if ch_id and str(ch_id).isdigit():
+                    vc_guild = self.get_guild(int(gid_s)) if gid_s.isdigit() else None
+                    channel = await self._resolve_discord_text_channel(vc_guild, str(ch_id))
+                if channel is None:
+                    prev_np = _live_now_playing_messages.get(gid_s)
+                    if prev_np is not None and getattr(prev_np, "channel", None) is not None:
+                        channel = prev_np.channel
+                        if getattr(channel, "id", None):
+                            self._music_text_channel_ids[gid_s] = str(channel.id)
                 if channel and hasattr(channel, "send"):
-                    emb = _build_now_playing_embed(str(guild_id))
+                    self._last_announced_track_id[gid_s] = next_tid
+                    emb = _build_now_playing_embed(gid_s)
                     is_auto = getattr(next_item, "is_autoplay", False)
                     emb.title = (
                         f"✨ AI Autoplay Memutar Lagu Berikutnya: {next_item.title}"
                         if is_auto
                         else f"🎶 Memutar Lagu Berikutnya: {next_item.title}"
                     )
-                    sent_msg = await channel.send(embed=emb, view=MusicPlayerControlView(str(guild_id)))
+                    sent_msg = await channel.send(embed=emb, view=MusicPlayerControlView(gid_s))
                     if hasattr(self, '_start_live_progress_updater'):
-                        self._start_live_progress_updater(str(guild_id), sent_msg, getattr(next_item, 'item_id', ''))
+                        self._start_live_progress_updater(gid_s, sent_msg, next_tid)
+                else:
+                    if self._last_announced_track_id.get(gid_s) == next_tid:
+                        self._last_announced_track_id.pop(gid_s, None)
             except Exception as exc:
-                logger.debug("Gagal mengirim pengumuman lagu berikutnya di guild %s: %s", guild_id, exc)
+                if self._last_announced_track_id.get(gid_s) == next_tid:
+                    self._last_announced_track_id.pop(gid_s, None)
+                logger.warning("Gagal mengirim pengumuman lagu berikutnya di guild %s: %s", gid_s, exc)
 
         def _get_guild_task_channel_id(self, guild_id: str) -> str:
             is_main = str(guild_id or "").strip() == str(settings.main_guild_id or "1428666546942902294").strip()
@@ -1444,6 +1463,9 @@ def build_discord_bot(
                     st.position_sec = int(seek_seconds)
                     st.is_loading_stream = False
                     await self._notify_web(guild_id)
+                    if self._last_announced_track_id.get(guild_id) != track.item_id:
+                        self._last_announced_track_id[guild_id] = track.item_id
+                        asyncio.create_task(self._announce_next_track_to_channel(guild_id, track))
                     self._schedule_prefetch(guild_id)
                     logger.info(
                         "Memutar audio '%s — %s' di Voice Channel '%s' (buffer=4096, opus_lvl=4).",
@@ -1504,7 +1526,6 @@ def build_discord_bot(
                         guild_id,
                     )
                 asyncio.create_task(self.start_or_sync_voice_playback(guild_id, next_item.requester_id))
-                asyncio.create_task(self._announce_next_track_to_channel(guild_id, next_item))
             else:
                 await self._notify_web(guild_id)
 
@@ -2893,6 +2914,8 @@ def build_discord_bot(
             await interaction.response.defer()
             await bot.apply_web_control(self.guild_id, "skip")
             st_after = queue_service.get_state(self.guild_id)
+            if getattr(interaction, "channel_id", None):
+                bot._music_text_channel_ids[self.guild_id] = str(interaction.channel_id)
             if st_after.current_track:
                 try:
                     if interaction.message:
@@ -2900,6 +2923,7 @@ def build_discord_bot(
                             embed=_build_now_playing_embed(self.guild_id),
                             view=self,
                         )
+                        bot._last_announced_track_id[self.guild_id] = st_after.current_track.item_id
                         _start_live_progress_updater(
                             self.guild_id,
                             interaction.message,
@@ -3271,6 +3295,7 @@ def build_discord_bot(
 
         st = queue_service.get_state(guild_id)
         if started or should_play_now:
+            bot._last_announced_track_id[guild_id] = item.item_id
             asyncio.create_task(bot.start_or_sync_voice_playback(guild_id, uid))
             emb = _build_now_playing_embed(guild_id)
             sent_play_msg = await interaction.followup.send(embed=emb, view=MusicPlayerControlView(guild_id), wait=True)
@@ -3362,6 +3387,8 @@ def build_discord_bot(
     @bot.tree.command(name="nowplaying", description="Tampilkan panel lagu yang sedang diputar beserta tombol kontrol interaktif")
     async def cmd_nowplaying(interaction: discord.Interaction) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if getattr(interaction, "channel_id", None):
+            bot._music_text_channel_ids[guild_id] = str(interaction.channel_id)
         st = queue_service.get_state(guild_id)
         emb = _build_now_playing_embed(guild_id)
         if not st.current_track:
@@ -3485,6 +3512,8 @@ def build_discord_bot(
     @bot.tree.command(name="skip", description="Lewati lagu saat ini di Voice Channel")
     async def cmd_skip(interaction: discord.Interaction) -> None:
         guild_id = str(interaction.guild_id or settings.main_guild_id)
+        if getattr(interaction, "channel_id", None):
+            bot._music_text_channel_ids[guild_id] = str(interaction.channel_id)
         uid, _, roles, is_admin = _member_context(interaction)
         try:
             queue_service.control_playback(
